@@ -1,53 +1,67 @@
-// Schedule: weeks, matchups, tee times and pairs.
-import { core, send, isCommish, isCaptain, signedIn, render as rerender } from '../core.js';
-import { WTYPES, TEAM_FMT, sortedWeeks, matches, pairsOf, teamPlayers, tname, pname, matchPoints, localToday, teeMinutes } from '../rules.js';
-import { $, esc, attr, field, options, plural, fmtDate, pts, confirmDialog, toast, showError, openPrint } from '../ui.js';
+// Schedule: one week at a time. Week buttons across the top, a card per matchup with its tee time,
+// and an Edit week screen for captains and the Commissioner.
+import { core, send, isCommish, isCaptain, myPlayer, go, render as rerender } from '../core.js';
+import { WTYPES, sortedWeeks, matches, tname, matchPoints, localToday, addDays, teeMinutes, thisWeek } from '../rules.js';
+import { $, esc, attr, field, options, fmtDate, fmtShort, pts, back, title, confirmDialog, toast, showError, openPrint } from '../ui.js';
 
 const fmtOpts = WTYPES.map(t => ({ value: t, label: t }));
-export function currentWeekId(L) { const W = sortedWeeks(L), today = localToday(); const past = W.filter(w => w.date <= today); return (past.length ? past[past.length - 1] : W[0] || {}).id || null; }
+const hasResults = w => Object.keys(core.c.res[w.id] || {}).length > 0 || matches(w).some(m => matchPoints(core.L, core.c, w, m).ready);
 
 export function render() {
-  const L = core.L, W = sortedWeeks(L);
-  let h = '';
-  if (!signedIn()) h += '<p class="notice">You are viewing the schedule. Sign in on the Account tab to set pairs.</p>';
-  if (isCommish()) h += `<div class="card"><h2>Generate the season's schedule</h2><div class="row">${field('First week', `<input id="ly_start" type="date" class="date">`)}${field('Format', `<select id="ly_fmt">${options(fmtOpts, 'Regular')}</select>`)}<button class="btn primary" data-act="generate">Generate schedule</button></div>
-    <details><summary>How it works</summary><p class="muted small">Every team plays every other team once, one week apart from the first week. With an odd number of teams, one team has a bye each week. Tee times start at 4:12 PM nine minutes apart and rotate so no team is always last. Afterwards you can change any week's format, tee times and matchups below.</p></details></div>`;
-  if (isCaptain()) h += `<div class="card"><h2>Add a single week</h2><div class="row">${field('Date', `<input id="nw_date" type="date" class="date" value="${localToday()}">`)}${field('Format', `<select id="nw_fmt">${options(fmtOpts, 'Regular')}</select>`)}<button class="btn primary" data-act="addWeek">Add week</button></div></div>`;
-  if (L.teams.length < 2) return h + '<div class="card empty">Add at least two teams on the Roster tab first.</div>';
-  if (!W.length) return h + `<div class="card empty">No weeks yet.${isCommish() ? ' Generate the schedule above, or add a single week.' : ''}</div>`;
-  const cur = currentWeekId(L);
-  if (!core.ui.expandedWeeks.size && cur) core.ui.expandedWeeks.add(cur);
-  for (const w of W) h += weekCard(w, w.id === cur);
+  if (core.sub.startsWith('edit/')) return editWeek(core.sub.slice(5));
+  if (core.sub === 'add') return addWeekScreen();
+  const L = core.L, W = sortedWeeks(L), me = myPlayer();
+  let h = title('Schedule');
+  if (L.teams.length < 2) return h + `<div class="card empty">The schedule needs at least two teams.${isCommish() ? '<br><button class="btn primary" data-act="go" data-tab="league" data-sub="teams">Add teams</button>' : ''}</div>`;
+  if (!W.length) return h + `<div class="card empty">No weeks on the schedule yet.<br>${isCommish() ? '<button class="btn primary" data-act="go" data-tab="league" data-sub="schedule">Make the schedule</button> ' : ''}${isCaptain() ? '<button class="btn" data-act="go" data-tab="schedule" data-sub="add">Add a single week</button>' : ''}</div>`;
+  const cur = thisWeek(L);
+  if (!core.ui.schedWk || !W.find(w => w.id === core.ui.schedWk)) core.ui.schedWk = cur.id;
+  const w = W.find(x => x.id === core.ui.schedWk);
+  h += `<div class="chips" id="wkchips" role="group" aria-label="Weeks">${W.map((x, i) => `<button class="${x === w ? 'on' : hasResults(x) ? 'done' : ''}" data-act="schedPick" data-week="${attr(x.id)}" aria-pressed="${x === w}">Wk ${i + 1}<small>${esc(fmtDate(x.date, { month: 'short', day: 'numeric' }))}</small></button>`).join('')}</div>`;
+  const today = localToday(), lbl = w !== cur ? '' : w.date >= addDays(today, -6) && w.date <= addDays(today, 6) ? 'This week' : w.date > today ? 'Next up' : '';
+  h += `<div class="card"><div class="matchhead"><h2>${esc(fmtShort(w.date))}${lbl ? ` <span class="status in">${lbl}</span>` : ''}</h2><span class="pill">${esc(w.type)}</span></div>`;
+  h += `<p class="muted small" style="margin-top:0">${w.bye ? `Bye: ${esc(tname(L, w.bye))}` : matches(w).length ? 'No bye this week' : ''}</p>`;
+  const ms = [...matches(w)].sort((a, b) => teeMinutes(a.tee) - teeMinutes(b.tee));
+  if (!ms.length) h += '<p class="muted">No matchups this week. Every team\'s net score counts.</p>';
+  h += ms.map(m => {
+    const mp = matchPoints(L, core.c, w, m), mine = me && (m.a === me.team || m.b === me.team);
+    const side = (tid, p) => `<div><span>${esc(tname(L, tid))}${mine && tid === me.team ? '<span class="tag">Your match</span>' : ''}</span>${mp.ready ? `<span>${pts(p)}</span>` : ''}</div>`;
+    return `<button class="mcard ${mine ? 'mine' : ''}" style="width:100%;font:inherit;color:inherit;text-align:left;cursor:pointer" data-act="openMatch" data-week="${attr(w.id)}" data-matchup="${attr(m.id)}" aria-label="${attr(tname(L, m.a))} versus ${attr(tname(L, m.b))}${m.tee ? ' at ' + attr(m.tee) : ''}"><span class="g">${side(m.a, mp.a)}${side(m.b, mp.b)}</span><span class="tee">${esc(m.tee || '')}${mp.forfeit ? '<br><small>forfeit</small>' : ''}</span></button>`;
+  }).join('');
+  h += `<div class="btn-row" style="margin-top:12px"><button class="btn" data-act="printSignIn" data-week="${attr(w.id)}">Print sign-in sheet</button>${isCaptain() ? `<button class="btn" data-act="go" data-tab="schedule" data-sub="edit/${attr(w.id)}">Edit week</button>` : ''}</div>`;
+  h += `<p class="muted small">Tap a match to see its scorecard. Pairs are chosen on the Scores screen.</p></div>`;
   return h;
 }
 
-function weekCard(w, isCurrent) {
-  const L = core.L, c = core.c, open = core.ui.expandedWeeks.has(w.id), ms = matches(w);
-  let h = `<div class="card" id="wk_${attr(w.id)}"><div class="matchhead"><div class="row center" style="margin:0"><button class="btn small icon" data-act="toggleWeek" data-week="${attr(w.id)}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} week">${open ? '▾' : '▸'}</button><h2 style="margin:0">${fmtDate(w.date)}</h2>${isCurrent ? '<span class="status in">This week</span>' : ''}
-    ${isCaptain() ? `<select data-change="weekType" data-week="${attr(w.id)}" aria-label="Format">${options(fmtOpts, w.type || 'Regular')}</select>` : `<span class="pill">${esc(w.type || 'Regular')}</span>`}
-    ${w.bye ? `<span class="muted">Bye: ${esc(tname(L, w.bye))}</span>` : ''}</div>
-    <div class="row center" style="margin:0"><button class="btn small" data-act="printSignIn" data-week="${attr(w.id)}">Print sign-in sheet</button>${isCommish() ? `<button class="btn small danger" data-act="deleteWeek" data-week="${attr(w.id)}">Delete week</button>` : ''}</div></div>`;
-  if (!open) { h += `<p class="muted small" style="margin:0">${ms.length ? ms.map(m => `${esc(tname(L, m.a))} vs ${esc(tname(L, m.b))}${m.tee ? ' ' + esc(m.tee) : ''}`).join(' · ') : 'No matchups yet.'}</p>`; return h + '</div>'; }
-  if (isCaptain()) h += `<div class="row"><b>Add matchup</b>${field('Home', `<select id="ma_${attr(w.id)}">${options(L.teams.map(t => ({ value: t.id, label: t.name })), '')}</select>`)}${field('Away', `<select id="mb_${attr(w.id)}">${options(L.teams.map(t => ({ value: t.id, label: t.name })), L.teams[1] ? L.teams[1].id : '')}</select>`)}${field('Tee time', `<input id="mt_${attr(w.id)}" class="short" placeholder="e.g. 5:30 PM">`)}<button class="btn" data-act="addMatchup" data-week="${attr(w.id)}">Add</button></div>`;
-  if (!ms.length) h += '<p class="muted">No matchups scheduled for this week yet.</p>';
-  for (const m of [...ms].sort((a, b) => teeMinutes(a.tee) - teeMinutes(b.tee))) h += matchupBlock(w, m);
-  h += `<p class="muted small">${TEAM_FMT[w.type] ? `${esc(w.type)} week: pick the 2 players on each team who play. Their combined handicap sets the strokes on the Scorecard.` : 'Each matchup has two pairs. Set the pairs here or on the Scorecard tab. Without pairs, the whole team\'s net score decides the match.'}</p>`;
-  return h + '</div>';
+export function update() {
+  const c = $('wkchips'), on = c && c.querySelector('.on');
+  if (c && on) c.scrollLeft = on.offsetLeft - c.offsetLeft - c.clientWidth / 2 + on.clientWidth / 2;
 }
 
-export function pairEditor(w, m) {
-  const L = core.L, pa = teamPlayers(L, m.a), pb = teamPlayers(L, m.b), can = signedIn();
-  if (!pa.length || !pb.length) return '<p class="muted">Both teams need players on the Roster before pairing.</p>';
-  const sel = (list, val, attrs) => `<select ${attrs} ${can ? '' : 'disabled'}>${options(list.map(p => ({ value: p.id, label: p.name })), val, '— choose —')}</select>`;
-  if (TEAM_FMT[w.type]) { const A = m.scrA || ['', ''], B = m.scrB || ['', '']; return `<div class="scroll"><table><tr><th></th><th>${esc(tname(L, m.a))}</th><th>${esc(tname(L, m.b))}</th></tr>${[0, 1].map(i => `<tr><td class="muted">Player ${i + 1}</td><td>${sel(pa, A[i], `data-change="scrPlayer" data-week="${attr(w.id)}" data-matchup="${attr(m.id)}" data-side="a" data-idx="${i}"`)}</td><td>${sel(pb, B[i], `data-change="scrPlayer" data-week="${attr(w.id)}" data-matchup="${attr(m.id)}" data-side="b" data-idx="${i}"`)}</td></tr>`).join('')}</table></div>`; }
-  const pr = pairsOf(w, m.id);
-  return `<div class="scroll"><table><tr><th></th><th>${esc(tname(L, m.a))}</th><th>${esc(tname(L, m.b))}</th></tr>${[0, 1].map(s => { const p = pr.find(x => x.slot === s) || { pa: '', pb: '' }; return `<tr><td class="muted">Pair ${s + 1}</td><td>${sel(pa, p.pa, `data-change="pair" data-week="${attr(w.id)}" data-matchup="${attr(m.id)}" data-slot="${s}" data-side="pa"`)}</td><td>${sel(pb, p.pb, `data-change="pair" data-week="${attr(w.id)}" data-matchup="${attr(m.id)}" data-slot="${s}" data-side="pb"`)}</td></tr>`; }).join('')}</table></div>`;
+function addWeekCard(title2) {
+  return `<div class="card"><h2>${esc(title2)}</h2><div class="row">${field('Date', `<input id="nw_date" type="date" class="date" value="${localToday()}">`)}${field('Format', `<select id="nw_fmt">${options(fmtOpts, 'Regular')}</select>`)}<button class="btn primary" data-act="addWeek">Add week</button></div><p class="muted small">Adds an empty league night. Add its matchups on the next screen.</p></div>`;
+}
+function addWeekScreen() {
+  if (!isCaptain()) return back('Schedule', 'schedule') + '<div class="card empty">Only captains and the Commissioner can add weeks.</div>';
+  return back('Schedule', 'schedule') + title('Add a week') + addWeekCard('New league night');
 }
 
-function matchupBlock(w, m) {
-  const L = core.L, mp = matchPoints(L, core.c, w, m);
-  return `<div class="slot"><div class="matchhead"><div class="teams">${esc(tname(L, m.a))} vs ${esc(tname(L, m.b))}${mp.ready ? ` <span class="muted">· ${pts(mp.a)} – ${pts(mp.b)}${mp.forfeit ? ' (forfeit)' : ''}</span>` : ''}</div>
-    <div class="row center" style="margin:0">${isCaptain() ? field('Tee time', `<input class="short" value="${attr(m.tee || '')}" placeholder="e.g. 5:30 PM" data-change="tee" data-week="${attr(w.id)}" data-matchup="${attr(m.id)}">`) : (m.tee ? `<span class="pill">${esc(m.tee)}</span>` : '')}${isCaptain() ? `<button class="btn small danger" data-act="deleteMatchup" data-week="${attr(w.id)}" data-matchup="${attr(m.id)}">Remove</button>` : ''}</div></div>${pairEditor(w, m)}</div>`;
+function editWeek(wid) {
+  const L = core.L, w = L.weeks.find(x => x.id === wid);
+  let h = back('Schedule', 'schedule');
+  if (!w) return h + '<div class="card empty">That week is no longer on the schedule.</div>';
+  if (!isCaptain()) return h + '<div class="card empty">Only captains and the Commissioner can edit a week.</div>';
+  h += title('Edit week', `${esc(fmtDate(w.date))} · changes save as you go`);
+  h += `<div class="card">${field('Format', `<select data-change="weekType" data-week="${attr(w.id)}">${options(fmtOpts, w.type || 'Regular')}</select>`)}</div>`;
+  const ms = [...matches(w)].sort((a, b) => teeMinutes(a.tee) - teeMinutes(b.tee));
+  h += `<div class="card"><h2>Matchups</h2>`;
+  if (!ms.length) h += '<p class="muted">No matchups yet.</p>';
+  h += ms.map(m => `<div class="prow"><span class="g"><b>${esc(tname(L, m.a))} v ${esc(tname(L, m.b))}</b></span><input class="short" value="${attr(m.tee || '')}" placeholder="Tee time" aria-label="Tee time for ${attr(tname(L, m.a))} v ${attr(tname(L, m.b))}" data-change="tee" data-week="${attr(w.id)}" data-matchup="${attr(m.id)}"><button class="btn icon danger" data-act="deleteMatchup" data-week="${attr(w.id)}" data-matchup="${attr(m.id)}" aria-label="Remove ${attr(tname(L, m.a))} v ${attr(tname(L, m.b))}">×</button></div>`).join('');
+  const teamOpts = L.teams.map(t => ({ value: t.id, label: t.name }));
+  h += `<h3>Add a matchup</h3><div class="row">${field('Home', `<select id="ma_${attr(w.id)}">${options(teamOpts, '')}</select>`)}${field('Away', `<select id="mb_${attr(w.id)}">${options(teamOpts, L.teams[1] ? L.teams[1].id : '')}</select>`)}${field('Tee time', `<input id="mt_${attr(w.id)}" class="short" placeholder="e.g. 5:30 PM">`)}<button class="btn" data-act="addMatchup" data-week="${attr(w.id)}">Add</button></div></div>`;
+  h += addWeekCard('Add another week');
+  if (isCommish()) h += `<div class="card"><button class="btn danger" data-act="deleteWeek" data-week="${attr(w.id)}">Delete this week</button><p class="muted small">Commissioner only. The week, its matchups and any scores go to Recently deleted for 30 days.</p></div>`;
+  return h;
 }
 
 export function signInSheet(w) {
@@ -58,23 +72,26 @@ export function signInSheet(w) {
 }
 
 export const actions = {
-  toggleWeek(d) { const s = core.ui.expandedWeeks; s.has(d.week) ? s.delete(d.week) : s.add(d.week); rerender(true); },
-  async generate() {
-    const startDate = $('ly_start').value; if (!startDate) return showError('Pick the date of the first week.');
-    const n = core.L.weeks.length;
-    if (!await confirmDialog({ title: 'Generate the schedule?', text: `Creates a round robin for ${plural(core.L.teams.length, 'team')} starting ${fmtDate(startDate)}.${n ? ` Existing weeks on the same dates have their matchups replaced (weeks with scores are left alone).` : ''}`, ok: 'Generate' })) return;
-    const r = await send({ type: 'generateSchedule', startDate, weekType: $('ly_fmt').value });
-    if (r) { core.ui.expandedWeeks = new Set(); toast(`Generated ${plural(r.result.weeks, 'week')} with ${plural(r.result.matchups, 'matchup')}`); rerender(true); }
+  schedPick(d) { core.ui.schedWk = d.week; rerender(true); },
+  async addWeek() {
+    const date = $('nw_date').value; if (!date) return showError('Pick a date for the week.');
+    const r = await send({ type: 'addWeek', date, weekType: $('nw_fmt').value });
+    if (r) { core.ui.schedWk = r.result.weekId; go('schedule', 'edit/' + r.result.weekId, { replace: true }); toast('Week added. Now add its matchups.'); }
   },
-  async addWeek() { const date = $('nw_date').value; if (!date) return showError('Pick a date for the week.'); const r = await send({ type: 'addWeek', date, weekType: $('nw_fmt').value }); if (r) { core.ui.expandedWeeks.add(r.result.weekId); rerender(true); toast('Week added'); } },
-  async deleteWeek(d) { const w = core.L.weeks.find(x => x.id === d.week); if (!await confirmDialog({ title: `Delete the week of ${fmtDate(w.date)}?`, text: 'Its matchups, pairs and any scores go to Recently deleted on the League tab, where you can restore them for 30 days.', ok: 'Delete week', danger: true })) return; if (await send({ type: 'deleteWeek', weekId: d.week })) toast('Week moved to Recently deleted'); },
-  async addMatchup(d) { const a = $('ma_' + d.week).value, b = $('mb_' + d.week).value; if (a === b) return showError('Pick two different teams.'); if (await send({ type: 'addMatchup', weekId: d.week, a, b, tee: $('mt_' + d.week).value })) toast('Matchup added'); },
-  async deleteMatchup(d) { const w = core.L.weeks.find(x => x.id === d.week), m = matches(w).find(x => x.id === d.matchup); if (!await confirmDialog({ title: `Remove ${tname(core.L, m.a)} vs ${tname(core.L, m.b)}?`, text: 'The matchup and its pairs are removed from this week. Player scores already typed in are kept.', ok: 'Remove matchup', danger: true })) return; await send({ type: 'deleteMatchup', weekId: d.week, matchupId: d.matchup }); },
+  async deleteWeek(d) {
+    const w = core.L.weeks.find(x => x.id === d.week);
+    if (!await confirmDialog({ title: `Delete the week of ${fmtDate(w.date)}?`, text: 'Its matchups, pairs and any scores go to Recently deleted in League setup, where you can restore them for 30 days.', ok: 'Delete week', danger: true })) return;
+    if (await send({ type: 'deleteWeek', weekId: d.week })) { toast('Week moved to Recently deleted'); go('schedule', '', { replace: true }); }
+  },
+  async addMatchup(d) { const a = $('ma_' + d.week).value, b = $('mb_' + d.week).value; if (!a || !b) return showError('Pick both teams.'); if (a === b) return showError('Pick two different teams.'); if (await send({ type: 'addMatchup', weekId: d.week, a, b, tee: $('mt_' + d.week).value })) toast('Matchup added'); },
+  async deleteMatchup(d) {
+    const w = core.L.weeks.find(x => x.id === d.week), m = matches(w).find(x => x.id === d.matchup);
+    if (!await confirmDialog({ title: `Remove ${tname(core.L, m.a)} v ${tname(core.L, m.b)}?`, text: 'The matchup and its pairs are removed from this week. Player scores already entered are kept.', ok: 'Remove matchup', danger: true })) return;
+    await send({ type: 'deleteMatchup', weekId: d.week, matchupId: d.matchup });
+  },
   printSignIn(d) { const w = core.L.weeks.find(x => x.id === d.week); if (w) openPrint(signInSheet(w)); },
 };
 export const changes = {
   weekType(d, el) { send({ type: 'setWeekType', weekId: d.week, weekType: el.value }); },
   tee(d, el) { send({ type: 'setMatchupTee', weekId: d.week, matchupId: d.matchup, tee: el.value }); },
-  pair(d, el) { send({ type: 'setPair', weekId: d.week, matchupId: d.matchup, slot: +d.slot, side: d.side, playerId: el.value }); },
-  scrPlayer(d, el) { send({ type: 'setScrPlayer', weekId: d.week, matchupId: d.matchup, side: d.side, idx: +d.idx, playerId: el.value }); },
 };

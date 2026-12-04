@@ -1,7 +1,7 @@
 // The league's scoring rules. A change that shifts a handicap or a match point by accident fails here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { H, Hp, holeStrokes, siRanks, calc, pairCalc, scrambleCalc, matchPoints, standings, roundRobin, bracketSlots, computeBracket, buildGroups, addDays, localToday, teeMinutes } from '../public/js/rules.js';
+import { H, Hp, holeStrokes, siRanks, calc, pairCalc, scrambleCalc, matchPoints, standings, roundRobin, bracketSlots, computeBracket, buildGroups, addDays, localToday, teeMinutes, liveMatch, suggestPairs, planSchedule, thisWeek } from '../public/js/rules.js';
 import { emptyState, emptyYear, view, setUid } from '../public/js/ops.js';
 
 let n = 0; setUid(() => 'id' + (++n));
@@ -142,4 +142,54 @@ test('dates: local today and add days never drift across time zones or DST', () 
   assert.equal(addDays('2026-03-04', 7), '2026-03-11');   // across the US DST change
   assert.equal(addDays('2026-12-28', 7), '2027-01-04');
   assert.equal(teeMinutes('4:30 PM'), 990); assert.equal(teeMinutes('12:05 am'), 5); assert.equal(teeMinutes('later'), 9999);
+});
+
+test('standings: "Last week" is the most recent week with results, not the last week on the schedule (bug B1)', () => {
+  const { st, y } = league();
+  y.weeks.push({ id: 'w1', date: '2026-05-06', type: 'Regular', sc: { a1: PAR, a2: PAR, b1: PAR.map(p => p + 1), b2: PAR.map(p => p + 1) }, matchups: [], pairs: [] });
+  y.weeks.push({ id: 'w2', date: '2026-05-13', type: 'Regular', sc: {}, matchups: [], pairs: [] });   // not played yet
+  const L = view(st), rows = standings(L, calc(L));
+  assert.equal(rows.find(r => r.n === 'Eagles').last, 2); assert.equal(rows.find(r => r.n === 'Hackers').last, 1);
+});
+
+test('live match: holes won so far per pair and for the Team Point, with strokes', () => {
+  const { st, y } = league();
+  const w = { id: 'w1', date: '2026-05-06', type: 'Regular', sc: {}, matchups: [{ id: 'm1', a: 'A', b: 'B', tee: '' }], pairs: [{ id: 'p1', m: 'm1', slot: 0, pa: 'a1', pb: 'b1' }, { id: 'p2', m: 'm1', slot: 1, pa: 'a2', pb: 'b2' }] };
+  y.weeks.push(w);
+  // Hole 4 (index 3) is stroke index 1: b1 (hcp 8 vs 5) gets a stroke there.
+  w.sc.a1 = [4, '', '', 5]; w.sc.b1 = [5, '', '', 5]; w.sc.a2 = [5, '', '', 6]; w.sc.b2 = [4];
+  const L = view(st), c = calc(L), lm = liveMatch(L, c, w, w.matchups[0]);
+  assert.equal(lm.pairs[0].thru, 2); assert.equal(lm.pairs[0].up, -1, 'b1 gets strokes on holes 1 and 4: halves hole 1, wins hole 4');
+  assert.equal(lm.pairs[0].strokes('b', 3), 1); assert.equal(lm.pairs[0].strokes('a', 3), 0);
+  assert.equal(lm.pairs[1].thru, 1); assert.equal(lm.pairs[1].up, 0, 'a2 gets a stroke on hole 1 (rank 2): 5-1 = 4 ties b2');
+  assert.deepEqual(lm.teamPoint, { thru: 1, up: 0 });
+});
+
+test('suggest pairs: players with scores first, then the fewest pairs so far, matched by handicap', () => {
+  const { st, y } = league();
+  y.players.push({ id: 'b3', person: 'b3', name: 'b3', team: 'B', email: '', phone: '', hcp0: 1, role: 'player' });
+  const w0 = { id: 'w0', date: '2026-04-29', type: 'Regular', sc: {}, matchups: [{ id: 'm0', a: 'A', b: 'B', tee: '' }], pairs: [{ id: 'x', m: 'm0', slot: 0, pa: 'a1', pb: 'b3' }] };
+  const w = { id: 'w1', date: '2026-05-06', type: 'Regular', sc: {}, matchups: [{ id: 'm1', a: 'A', b: 'B', tee: '' }], pairs: [] };
+  y.weeks.push(w0, w);
+  let L = view(st), c = calc(L);
+  // b3 has played in a pair already, so b1 (8) and b2 (3) are picked and matched low v low.
+  assert.deepEqual(suggestPairs(L, c, w, w.matchups[0]), [{ pa: 'a1', pb: 'b2' }, { pa: 'a2', pb: 'b1' }]);
+  w.sc.b3 = [4]; L = view(st); c = calc(L);
+  assert.deepEqual(suggestPairs(L, c, w, w.matchups[0]), [{ pa: 'a1', pb: 'b3' }, { pa: 'a2', pb: 'b2' }]);
+});
+
+test('plan the schedule: skipped nights move the rest of the season back a week', () => {
+  const plan = planSchedule(['A', 'B', 'C'], { startDate: '2027-05-03', skip: ['2027-05-10'], firstTee: '5:30 PM', gap: 12 });
+  assert.deepEqual(plan.map(r => r.date), ['2027-05-03', '2027-05-17', '2027-05-24']);
+  assert.ok(plan.every(r => r.matchups.length === 1 && r.bye));
+  assert.equal(plan[0].matchups[0].tee, '5:30 PM');
+  const four = planSchedule(['A', 'B', 'C', 'D'], { startDate: '2027-05-03' });
+  assert.deepEqual(four[0].matchups.map(m => m.tee), ['4:12 PM', '4:21 PM']);
+});
+
+test('this week: a night in the last 6 days, else the next one, else the last', () => {
+  const L = { weeks: [{ id: 'a', date: '2026-06-01' }, { id: 'b', date: '2026-06-08' }] };
+  assert.equal(thisWeek(L, '2026-06-01').id, 'a'); assert.equal(thisWeek(L, '2026-06-07').id, 'a');
+  assert.equal(thisWeek(L, '2026-05-20').id, 'a'); assert.equal(thisWeek(L, '2026-06-09').id, 'b'); assert.equal(thisWeek(L, '2026-12-04').id, 'b');
+  assert.equal(thisWeek({ weeks: [] }), null);
 });

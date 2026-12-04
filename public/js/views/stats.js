@@ -1,26 +1,36 @@
 // Stats: questions, week summaries, hole difficulty, scoring mix, trends and the full team table.
 import { core, render as rerender } from '../core.js';
 import { TEAM_FMT, sortedWeeks, matches, standings, pairCalc, scrambleCalc, matchPoints, holeStrokes, siRanks, sum, tname, pname, player } from '../rules.js';
-import { $, esc, attr, field, options, f1, sg, pts, fmtShort, fmtDate } from '../ui.js';
+import { $, esc, attr, field, options, f1, sg, pts, fmtShort, fmtDate, title, seg } from '../ui.js';
 
 const rounds = () => { const L = core.L, c = core.c, R = []; sortedWeeks(L).forEach(w => Object.entries(c.res[w.id]).forEach(([id, r]) => R.push({ w, id, ...r }))); return R; };
 
 export function render() {
-  const L = core.L, c = core.c, R = rounds();
-  let h = askBox();
-  if (!R.length) return h + '<div class="card empty">More statistics appear once complete scorecards are entered.</div>';
-  h += weekSummary(R);
-  const hd = L.course.par.map((_, i) => sum(R.map(r => r.h[i] - r.pr[i])) / R.length), mx = Math.max(...hd), mn = Math.min(...hd);
-  const rk = siRanks(L.course), nd = L.course.par.map((_, i) => sum(R.map(r => (r.h[i] - holeStrokes(r.hc, rk[i])) - r.pr[i])) / R.length), nmx = Math.max(...nd), nmn = Math.min(...nd);
-  const bars = (vals, lo, hi) => vals.map((v, i) => `<tr><td>Hole ${i + 1}</td><td class="n">${v > 0 ? '+' : ''}${f1(v)}</td><td style="width:55%"><div class="bar-h"><i style="width:${hi === lo ? 50 : 8 + (v - lo) / (hi - lo) * 92}%"></i></div></td></tr>`).join('');
-  h += `<div class="card"><h2>Hole difficulty</h2><p class="muted small">Average strokes over par. Longer bar means harder. Hardest: hole ${hd.indexOf(mx) + 1}. Easiest: hole ${hd.indexOf(mn) + 1}.</p><div class="scroll"><table>${bars(hd, mn, mx)}</table></div><details><summary>After handicap strokes</summary><div class="scroll"><table>${bars(nd, nmn, nmx)}</table></div></details></div>`;
-  const all = R.flatMap(r => r.h.map((s, i) => s - r.pr[i])), mix = [['Eagle or better', x => x <= -2], ['Birdie', x => x === -1], ['Par', x => x === 0], ['Bogey', x => x === 1], ['Double bogey or worse', x => x >= 2]];
-  h += `<div class="card"><h2>Scoring mix</h2><div class="scroll"><table>${mix.map(([n, f]) => { const k = all.filter(f).length, p = k / all.length * 100; return `<tr><td>${n}</td><td class="n">${k}</td><td class="n">${Math.round(p)}%</td><td style="width:45%"><div class="bar-h"><i style="width:${p}%"></i></div></td></tr>`; }).join('')}</table></div></div>`;
-  const pl = {}; R.forEach(r => (pl[r.id] = pl[r.id] || []).push(r.g));
-  h += `<div class="card"><h2>Player trends</h2><div class="scroll"><table><tr><th>Player</th><th class="n">Rounds</th><th class="n">Average</th><th class="n">Best</th><th class="n">Last</th><th>Trend</th></tr>${Object.entries(pl).sort((a, b) => pname(L, a[0]).localeCompare(pname(L, b[0]))).map(([id, g]) => { const a = sum(g) / g.length; let t = '–'; if (g.length >= 4) { const l = g.slice(-3), e = g.slice(0, -3), d = sum(l) / 3 - sum(e) / e.length; t = d < -.05 ? `▼ ${f1(-d)} better` : d > .05 ? `▲ ${f1(d)} worse` : 'steady'; } return `<tr><td>${esc(pname(L, id))}</td><td class="n">${g.length}</td><td class="n">${f1(a)}</td><td class="n">${Math.min(...g)}</td><td class="n">${g[g.length - 1]}</td><td>${t}</td></tr>`; }).join('')}</table></div><p class="muted small">Trend compares the last 3 rounds with the rounds before them.</p></div>`;
-  h += `<div class="card"><h2>Week by week</h2><div class="scroll"><table><tr><th>Week</th><th class="n">Rounds</th><th class="n">Avg gross</th><th>Low gross</th><th>Low net</th></tr>${sortedWeeks(L).map(w => { const r = R.filter(x => x.w.id === w.id); if (!r.length) return ''; const lg = r.reduce((a, b) => b.g < a.g ? b : a), ln = r.reduce((a, b) => b.n < a.n ? b : a); return `<tr><td>${fmtShort(w.date)}</td><td class="n">${r.length}</td><td class="n">${f1(sum(r.map(x => x.g)) / r.length)}</td><td>${esc(pname(L, lg.id))} ${lg.g}</td><td>${esc(pname(L, ln.id))} ${ln.n}</td></tr>`; }).join('')}</table></div></div>`;
-  const rows = standings(L, c);
-  h += `<div class="card"><h2>Team statistics</h2><div class="scroll"><table><tr><th class="n">#</th><th>Team</th><th class="n">Points</th><th class="n">Avg pts/wk</th><th class="n">Net vs par</th><th class="n">Gross vs par</th><th class="n">Avg gross</th><th class="n">Avg scramble</th><th class="n">Avg alt shot</th></tr>${rows.map((r, i) => `<tr><td class="n">${i + 1}</td><td>${esc(r.n)}</td><td class="n"><b>${pts(r.pts)}</b></td><td class="n">${r.mw ? f1(r.pts / r.mw) : '–'}</td><td class="n">${r.rounds ? sg(r.net) : '–'}</td><td class="n">${r.rounds ? sg(r.gross) : '–'}</td><td class="n">${r.rounds ? f1(r.grossSum / r.rounds) : '–'}</td><td class="n">${r.scrRounds ? f1(r.scrGrossSum / r.scrRounds) : '–'}</td><td class="n">${r.altRounds ? f1(r.altGrossSum / r.altRounds) : '–'}</td></tr>`).join('')}</table></div><p class="muted small">Net and gross vs par add up every individual round the team's players have posted. Scramble and Alternate Shot averages are the team's combined gross score in that format.</p></div>`;
+  const L = core.L, c = core.c, R = rounds(), tab = core.ui.statsTab || 'week';
+  let h = title('Stats') + askBox();
+  h += `<div style="margin-bottom:14px">${seg('Statistics', [{ value: 'week', label: 'Week' }, { value: 'holes', label: 'Holes' }, { value: 'players', label: 'Players' }, { value: 'teams', label: 'Teams' }], tab, 'statsTab')}</div>`;
+  if (!R.length && tab !== 'teams') return h + '<div class="card empty">More statistics appear once complete scorecards are entered.</div>';
+  if (tab === 'week') {
+    h += weekSummary(R);
+    h += `<div class="card"><h2>Week by week</h2><div class="scroll"><table><tr><th>Week</th><th class="n">Rounds</th><th class="n">Avg gross</th><th>Low gross</th><th>Low net</th></tr>${sortedWeeks(L).map(w => { const r = R.filter(x => x.w.id === w.id); if (!r.length) return ''; const lg = r.reduce((a, b) => b.g < a.g ? b : a), ln = r.reduce((a, b) => b.n < a.n ? b : a); return `<tr><td>${fmtShort(w.date)}</td><td class="n">${r.length}</td><td class="n">${f1(sum(r.map(x => x.g)) / r.length)}</td><td>${esc(pname(L, lg.id))} ${lg.g}</td><td>${esc(pname(L, ln.id))} ${ln.n}</td></tr>`; }).join('')}</table></div></div>`;
+  }
+  if (tab === 'holes') {
+    const hd = L.course.par.map((_, i) => sum(R.map(r => r.h[i] - r.pr[i])) / R.length), mx = Math.max(...hd), mn = Math.min(...hd);
+    const rk = siRanks(L.course), nd = L.course.par.map((_, i) => sum(R.map(r => (r.h[i] - holeStrokes(r.hc, rk[i])) - r.pr[i])) / R.length), nmx = Math.max(...nd), nmn = Math.min(...nd);
+    const order = vals => vals.map((v, i) => ({ v, i })).sort((a, b) => b.v - a.v);
+    const bars = (vals, lo, hi) => order(vals).map(({ v, i }) => `<tr><td>Hole ${i + 1}</td><td class="n">${v > 0 ? '+' : ''}${f1(v)}</td><td style="width:55%"><div class="bar-h"><i style="width:${hi === lo ? 50 : 8 + (v - lo) / (hi - lo) * 92}%"></i></div></td></tr>`).join('');
+    h += `<div class="card"><h2>Hole difficulty</h2><p class="muted small">Average strokes over par, hardest first. Hardest: hole ${hd.indexOf(mx) + 1}. Easiest: hole ${hd.indexOf(mn) + 1}.</p><div class="scroll"><table>${bars(hd, mn, mx)}</table></div><details><summary>After handicap strokes</summary><div class="scroll"><table>${bars(nd, nmn, nmx)}</table></div></details></div>`;
+    const all = R.flatMap(r => r.h.map((s, i) => s - r.pr[i])), mix = [['Eagle or better', x => x <= -2], ['Birdie', x => x === -1], ['Par', x => x === 0], ['Bogey', x => x === 1], ['Double bogey or worse', x => x >= 2]];
+    h += `<div class="card"><h2>Scoring mix</h2><div class="scroll"><table>${mix.map(([n, f]) => { const k = all.filter(f).length, p = k / all.length * 100; return `<tr><td>${n}</td><td class="n">${k}</td><td class="n">${Math.round(p)}%</td><td style="width:45%"><div class="bar-h"><i style="width:${p}%"></i></div></td></tr>`; }).join('')}</table></div></div>`;
+  }
+  if (tab === 'players') {
+    const pl = {}; R.forEach(r => (pl[r.id] = pl[r.id] || []).push(r.g));
+    h += `<div class="card"><h2>Player trends</h2><div class="scroll"><table><tr><th>Player</th><th class="n">Rounds</th><th class="n">Average</th><th class="n">Best</th><th class="n">Last</th><th>Trend</th></tr>${Object.entries(pl).sort((a, b) => pname(L, a[0]).localeCompare(pname(L, b[0]))).map(([id, g]) => { const a = sum(g) / g.length; let t = '–'; if (g.length >= 4) { const l = g.slice(-3), e = g.slice(0, -3), d = sum(l) / 3 - sum(e) / e.length; t = d < -.05 ? `▼ ${f1(-d)} better` : d > .05 ? `▲ ${f1(d)} worse` : 'steady'; } return `<tr><td>${esc(pname(L, id))}</td><td class="n">${g.length}</td><td class="n">${f1(a)}</td><td class="n">${Math.min(...g)}</td><td class="n">${g[g.length - 1]}</td><td>${t}</td></tr>`; }).join('')}</table></div><p class="muted small">Trend compares the last 3 rounds with the rounds before them.</p></div>`;
+  }
+  if (tab === 'teams') {
+    const rows = standings(L, c);
+    h += `<div class="card"><h2>Team statistics</h2><div class="scroll"><table><tr><th class="n">#</th><th>Team</th><th class="n">Points</th><th class="n">Avg pts/wk</th><th class="n">Net vs par</th><th class="n">Gross vs par</th><th class="n">Avg gross</th><th class="n">Avg scramble</th><th class="n">Avg alt shot</th></tr>${rows.map((r, i) => `<tr><td class="n">${i + 1}</td><td>${esc(r.n)}</td><td class="n"><b>${pts(r.pts)}</b></td><td class="n">${r.mw ? f1(r.pts / r.mw) : '–'}</td><td class="n">${r.rounds ? sg(r.net) : '–'}</td><td class="n">${r.rounds ? sg(r.gross) : '–'}</td><td class="n">${r.rounds ? f1(r.grossSum / r.rounds) : '–'}</td><td class="n">${r.scrRounds ? f1(r.scrGrossSum / r.scrRounds) : '–'}</td><td class="n">${r.altRounds ? f1(r.altGrossSum / r.altRounds) : '–'}</td></tr>`).join('')}</table></div><p class="muted small">Net and gross vs par add up every individual round the team's players have posted. Scramble and Alternate Shot averages are the team's combined gross score in that format.</p></div>`;
+  }
   return h;
 }
 
@@ -67,7 +77,7 @@ function summary(w, m) {
 
 // ---------- Ask a question ----------
 function examples() { const L = core.L, ex = ['Who has the lowest handicap?', 'Show the standings', 'Which hole is hardest?', 'What is the scoring mix?', 'Top 5 net scores this season', 'What is the average gross score?']; if (L.players[0]) ex.push(`What is ${L.players[0].name}'s handicap?`); if (L.teams[1]) ex.push(`How did ${L.teams[0].name} do against ${L.teams[1].name}?`); return ex; }
-function askBox() { return `<div class="card"><h2>Ask a question</h2><div class="row">${field('Question', '<input id="nlqQ" class="w" style="min-width:16em" placeholder="e.g. who has the lowest handicap?" data-enter="ask">')}<button class="btn primary" data-act="ask">Ask</button></div><div class="row">${examples().map(e => `<button class="btn small" data-act="askEx" data-q="${attr(e)}">${esc(e)}</button>`).join('')}</div><div id="nlqOut"></div></div>`; }
+function askBox() { return `<div class="card"><div class="row" style="margin:0"><input id="nlqQ" class="w" style="flex:1 1 220px" placeholder="Ask a question, e.g. who has the lowest handicap?" aria-label="Ask a question" data-enter="ask"><button class="btn primary" data-act="ask">Ask</button></div><details><summary>Example questions</summary><div class="row">${examples().map(e => `<button class="btn small" data-act="askEx" data-q="${attr(e)}">${esc(e)}</button>`).join('')}</div></details><div id="nlqOut"></div></div>`; }
 function answer(q) {
   const L = core.L, c = core.c, ql = q.toLowerCase(), R = rounds();
   const teams = L.teams.filter(t => ql.includes(t.name.toLowerCase())).sort((a, b) => b.name.length - a.name.length);
@@ -95,5 +105,5 @@ function answer(q) {
 }
 function ask(q) { const out = $('nlqOut'); if (!q) { out.innerHTML = ''; return; } const a = answer(q); out.innerHTML = a ? `<p class="lead" style="margin-top:12px">${esc(a.text)}</p>${a.viz || ''}` : '<p class="muted" style="margin-top:12px">Not sure how to answer that. Try one of the example questions, or ask about a player\'s handicap, the standings, the hardest hole, or two teams against each other.</p>'; }
 
-export const actions = { ask() { ask($('nlqQ').value.trim()); }, askEx(d) { $('nlqQ').value = d.q; ask(d.q); } };
+export const actions = { ask() { ask($('nlqQ').value.trim()); }, askEx(d) { $('nlqQ').value = d.q; ask(d.q); }, statsTab(d) { core.ui.statsTab = d.value; rerender(true); } };
 export const changes = { statsWeek(d, el) { core.ui.statsWk = el.value; rerender(true); } };

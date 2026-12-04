@@ -132,9 +132,76 @@ export function matchPoints(L, c, w, m) {
   return { ready, a: ready ? pc.totA : null, b: ready ? pc.totB : null };
 }
 
+/**
+ * The match as it stands while holes are still being entered, for the hole-by-hole screen.
+ * Regular weeks: each pair's holes won so far and the Team Point so far. Team weeks: net strokes so far.
+ * `up` > 0 means side A is ahead. Only holes where both sides have a score count.
+ */
+export function liveMatch(L, c, w, m) {
+  const rk = siRanks(L.course), hb = (c.hb && c.hb[w.id]) || {}, sc = w.sc || {};
+  if (TEAM_FMT[w.type]) {
+    const s = scrambleCalc(L, c, w, m), gA = m.scA || [], gB = m.scB || [];
+    let thru = 0, netA = 0, netB = 0;
+    for (let i = 0; i < HOLES; i++) {
+      if (!isHole(gA[i]) || !isHole(gB[i])) continue;
+      const sA = s.higher === 'a' ? holeStrokes(s.diff, rk[i]) : 0, sB = s.higher === 'b' ? holeStrokes(s.diff, rk[i]) : 0;
+      netA += +gA[i] - sA; netB += +gB[i] - sB; thru++;
+    }
+    return { team: true, thru, netA, netB, up: netB - netA, strokes: (side, i) => s.hcpA == null || s.higher !== side ? 0 : holeStrokes(s.diff, rk[i]) };
+  }
+  const pairs = pairsOf(w, m.id).filter(p => p.pa && p.pb).sort((a, b) => a.slot - b.slot).map(p => {
+    const hA = hb[p.pa], hB = hb[p.pb], diff = Math.abs((hA ?? 0) - (hB ?? 0)), higher = hA > hB ? 'a' : hB > hA ? 'b' : null;
+    const strokes = (side, i) => higher === side ? holeStrokes(diff, rk[i]) : 0;
+    const net = (pid, side, i) => { const v = (sc[pid] || [])[i]; return isHole(v) ? +v - strokes(side, i) : null; };
+    let thru = 0, up = 0;
+    for (let i = 0; i < HOLES; i++) { const a = net(p.pa, 'a', i), b = net(p.pb, 'b', i); if (a == null || b == null) continue; thru++; if (a < b) up++; else if (b < a) up--; }
+    return { pair: p, thru, up, strokes, net };
+  });
+  let tThru = 0, tUp = 0;
+  if (pairs.length) for (let i = 0; i < HOLES; i++) {
+    const A = pairs.map(x => x.net(x.pair.pa, 'a', i)), B = pairs.map(x => x.net(x.pair.pb, 'b', i));
+    if (A.some(v => v == null) || B.some(v => v == null)) continue;
+    tThru++; const la = Math.min(...A), lb = Math.min(...B); if (la < lb) tUp++; else if (lb < la) tUp--;
+  }
+  return { team: false, pairs, teamPoint: pairs.length ? { thru: tThru, up: tUp } : null };
+}
+
+/** Strokes a player gets on hole i in their pair this week (0 if they are not in a pair). */
+export function pairStrokes(L, c, w, pid, i) {
+  const m = matches(w).find(x => pairsOf(w, x.id).some(p => p.pa === pid || p.pb === pid)); if (!m || TEAM_FMT[w.type]) return 0;
+  const lm = liveMatch(L, c, w, m), x = lm.pairs.find(q => q.pair.pa === pid || q.pair.pb === pid); if (!x) return 0;
+  return x.strokes(x.pair.pa === pid ? 'a' : 'b', i);
+}
+
+/**
+ * Suggested pairs for a regular-week matchup. Each team's two players are chosen from those who
+ * already have scores this week, then those who have been in the fewest pairs this season; the two
+ * are then matched lowest handicap against lowest handicap.
+ */
+export function suggestPairs(L, c, w, m) {
+  const hb = (c.hb && c.hb[w.id]) || {}, used = {};
+  L.weeks.forEach(x => { if (x.id !== w.id) (x.pairs || []).forEach(p => { [p.pa, p.pb].forEach(id => { if (id) used[id] = (used[id] || 0) + 1; }); }); });
+  const hasScore = id => ((w.sc || {})[id] || []).some(isHole);
+  const pick = tid => teamPlayers(L, tid)
+    .sort((a, b) => (hasScore(b.id) - hasScore(a.id)) || ((used[a.id] || 0) - (used[b.id] || 0)) || ((hb[a.id] ?? 0) - (hb[b.id] ?? 0)) || a.name.localeCompare(b.name))
+    .slice(0, 2).sort((a, b) => (hb[a.id] ?? 0) - (hb[b.id] ?? 0) || a.name.localeCompare(b.name));
+  const A = pick(m.a), B = pick(m.b);
+  return [0, 1].filter(i => A[i] && B[i]).map(i => ({ pa: A[i].id, pb: B[i].id }));
+}
+
+/**
+ * The week to show as "this week": a league night in the last 6 days, otherwise the next one coming up,
+ * otherwise (season over) the last one.
+ */
+export function thisWeek(L, today = localToday()) {
+  const W = sortedWeeks(L); if (!W.length) return null;
+  const recent = W.filter(w => w.date <= today && w.date >= addDays(today, -6)).pop();
+  return recent || W.find(w => w.date > today) || W[W.length - 1];
+}
+
 /** Season standings. Weeks without matchups rank every team by net score. */
 export function standings(L, c) {
-  const t = {}, W = sortedWeeks(L);
+  const t = {}, W = sortedWeeks(L), wkPts = W.map(() => ({}));
   L.teams.forEach(x => t[x.id] = { id: x.id, n: x.name, pts: 0, net: 0, gross: 0, grossSum: 0, rounds: 0, pw: 0, mw: 0, win: 0, last: null, scrGrossSum: 0, scrRounds: 0, altGrossSum: 0, altRounds: 0 });
   W.forEach((w, wi) => {
     const ms = matches(w);
@@ -145,22 +212,49 @@ export function standings(L, c) {
           [[m.a, sc.gTotA], [m.b, sc.gTotB]].forEach(([tid, g]) => { if (g == null) return; const rec = t[tid]; if (!rec) return; rec[gk] += g; rec[rk2]++; });
         }
         const mp = matchPoints(L, c, w, m); if (!mp.ready) return;
-        [[m.a, mp.a, mp.b], [m.b, mp.b, mp.a]].forEach(([tid, pts, opp]) => { const rec = t[tid]; if (!rec) return; rec.pts += pts; rec.mw++; if (pts > opp) rec.win++; if (wi === W.length - 1) rec.last = pts; });
+        [[m.a, mp.a, mp.b], [m.b, mp.b, mp.a]].forEach(([tid, pts, opp]) => { const rec = t[tid]; if (!rec) return; rec.pts += pts; rec.mw++; if (pts > opp) rec.win++; wkPts[wi][tid] = (wkPts[wi][tid] || 0) + pts; });
       });
     } else {
       const sc = L.teams.map(x => ({ id: x.id, net: tnet(L, c, w, x) })).filter(x => x.net !== null).sort((a, b) => a.net - b.net), N = sc.length;
-      sc.forEach(s => { const f = sc.findIndex(o => o.net === s.net), k = sc.filter(o => o.net === s.net).length; let p = 0; for (let j = 0; j < k; j++) p += N - f - j; p /= k; const r = t[s.id]; r.pts += p; r.mw++; if (f === 0) r.win++; if (wi === W.length - 1) r.last = p; });
+      sc.forEach(s => { const f = sc.findIndex(o => o.net === s.net), k = sc.filter(o => o.net === s.net).length; let p = 0; for (let j = 0; j < k; j++) p += N - f - j; p /= k; const r = t[s.id]; r.pts += p; r.mw++; if (f === 0) r.win++; wkPts[wi][s.id] = p; });
     }
     L.teams.forEach(x => {
       const rs = L.players.filter(p => p.team === x.id).map(p => c.res[w.id][p.id]).filter(Boolean);
       if (rs.length) { const rec = t[x.id]; rec.net += sum(rs.map(r => r.n - r.par)); rec.gross += sum(rs.map(r => r.g - r.par)); rec.grossSum += sum(rs.map(r => r.g)); rec.rounds += rs.length; rec.pw++; }
     });
   });
+  // "Last week" is the most recent week that has any result, not the last week on the schedule.
+  let lastPlayed = -1; wkPts.forEach((x, wi) => { if (Object.keys(x).length) lastPlayed = wi; });
+  if (lastPlayed >= 0) Object.entries(wkPts[lastPlayed]).forEach(([tid, p]) => { if (t[tid]) t[tid].last = p; });
   return Object.values(t).sort((a, b) => b.pts - a.pts || a.net - b.net);
 }
 
 /** Playoff seeding order: match points, then net vs par (same tiebreak as standings). */
 export const seedOrder = (L, c) => standings(L, c).map(r => ({ id: r.id, pts: r.pts, net: r.net }));
+
+/**
+ * Plan a season: a round robin, one week apart from startDate, skipping any dates in `skip`.
+ * times: how many times every team plays every other team (1 to 3).
+ * Tee times start at firstTee and are `gap` minutes apart; teams that teed off late tee off early next time.
+ * Returns [{ date, matchups: [{ a, b, tee }], bye }].
+ */
+export function planSchedule(teamIds, { startDate, skip = [], firstTee = '4:12 PM', gap = 9, times = 1 } = {}) {
+  const reps = Math.max(1, Math.min(3, Math.round(+times) || 1)), rr = Array.from({ length: reps }, () => roundRobin(teamIds)).flat(), skipSet = new Set(skip.filter(isDate));
+  let start = teeMinutes(firstTee); if (start >= 9999) start = 16 * 60 + 12;
+  const step = Math.max(1, Math.min(60, Math.round(+gap) || 9));
+  const teeSum = {}, teeCount = {}; teamIds.forEach(id => { teeSum[id] = 0; teeCount[id] = 0; });
+  const avgRank = id => teeCount[id] ? teeSum[id] / teeCount[id] : 0;
+  let d = startDate, guard = 0; const out = [];
+  for (const roundPairs of rr) {
+    while (skipSet.has(d) && guard++ < 520) d = addDays(d, 7);
+    const real = roundPairs.filter(p => p[0] && p[1]), byePair = roundPairs.find(p => !p[0] || !p[1]);
+    const ordered = [...real].sort((a, b) => Math.max(avgRank(b[0]), avgRank(b[1])) - Math.max(avgRank(a[0]), avgRank(a[1])));
+    const matchups = ordered.map((pair, i) => { const mins = start + step * i; pair.forEach(tid => { teeSum[tid] += i; teeCount[tid]++; }); return { a: pair[0], b: pair[1], tee: to12h(Math.floor(mins / 60) % 24, mins % 60) }; });
+    out.push({ date: d, matchups, bye: byePair ? (byePair[0] || byePair[1]) : null });
+    d = addDays(d, 7);
+  }
+  return out;
+}
 
 /** Round robin pairings (circle method). null stands for the bye slot. */
 export function roundRobin(teamIds) {

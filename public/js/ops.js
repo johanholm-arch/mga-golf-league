@@ -3,7 +3,7 @@
 // checks the caller's role with canDo() and the result with validateState().
 import {
   HOLES, DEF_PAR, DEF_SI, WTYPES, TEAM_FMT, ROLES, MAX_HCP, MIN_PLAYOFF, MAX_PLAYOFF,
-  calc, roundRobin, seedOrder, buildGroups, normPO, bracketSlots, playoffSize, isDate, addDays, to12h, clampHcp, roleOf, personOf, matches,
+  calc, planSchedule, seedOrder, buildGroups, normPO, bracketSlots, playoffSize, isDate, clampHcp, roleOf, personOf, matches,
 } from './rules.js';
 
 export const STATE_VERSION = 2;
@@ -16,7 +16,6 @@ export function setUid(fn) { uid = fn || rand; }
 
 const str = (v, max = 80) => String(v ?? '').trim().slice(0, max);
 const err = m => { const e = new Error(m); e.status = 400; return e; };
-const forbid = m => { const e = new Error(m); e.status = 403; return e; };
 
 // ---------- state shape ----------
 export function emptyYear(label) {
@@ -26,10 +25,12 @@ export function emptyState() {
   return { version: STATE_VERSION, settings: { leagueName: 'MGA', playoffSize: 10 }, course: { par: [...DEF_PAR], hcp: [...DEF_SI] }, years: [], activeYearId: null };
 }
 export function activeYear(st) { return st && st.years ? st.years.find(y => y.id === st.activeYearId) || null : null; }
+/** The League Year being set up but not yet switched on, if any. */
+export function draftYear(st) { return st && st.years ? st.years.find(y => y.draft && y.id !== st.activeYearId) || null : null; }
 
-/** Flat view of the active year used by rules.js and the views. */
-export function view(st) {
-  const y = activeYear(st) || emptyYear('');
+/** Flat view of a League Year (the active one unless yearId is given) used by rules.js and the views. */
+export function view(st, yearId) {
+  const y = (yearId && st.years.find(x => x.id === yearId)) || activeYear(st) || emptyYear('');
   return { teams: y.teams, players: y.players, weeks: y.weeks, playoffs: y.playoffs, eoyGroups: y.eoyGroups, eoyGroupSize: y.eoyGroupSize, trash: y.trash, year: y, course: st.course, settings: st.settings, years: st.years };
 }
 
@@ -48,7 +49,8 @@ export function migrate(st) {
     y.teams = y.teams || []; y.players = y.players || []; y.weeks = y.weeks || [];
     y.playoffs = normPO(y.playoffs); y.eoyGroups = y.eoyGroups || []; y.eoyGroupSize = y.eoyGroupSize || 4;
     y.trash = Object.assign({ weeks: [], teams: [], players: [] }, y.trash || {});
-    for (const p of y.players) { p.person = p.person || p.id; p.role = ROLES.includes(p.role) ? p.role : 'player'; p.email = p.email || ''; p.phone = p.phone || ''; p.hcp0 = clampHcp(p.hcp0); }
+    for (const p of y.players) { p.person = p.person || p.id; p.role = ROLES.includes(p.role) ? p.role : 'player'; p.email = p.email || ''; p.phone = p.phone || ''; p.hcp0 = clampHcp(p.hcp0); for (const k of RSVP_KEYS) if (k in p && typeof p[k] !== 'boolean') delete p[k]; }
+    if (y.draft !== true) delete y.draft; if (y.firstNight && !isDate(y.firstNight)) delete y.firstNight;
     const card = a => { const out = Array(HOLES).fill(''); (Array.isArray(a) ? a : []).slice(0, HOLES).forEach((v, i) => { const n = Math.round(+v); out[i] = v === '' || v == null || isNaN(n) || n < 1 || n > 15 ? '' : n; }); return out; };
     for (const w of y.weeks) {
       w.sc = w.sc || {}; w.matchups = w.matchups || []; w.pairs = w.pairs || []; w.type = WTYPES.includes(w.type) ? w.type : 'Regular';
@@ -72,7 +74,8 @@ export function pruneTrash(st, now = Date.now()) {
 
 // ---------- permissions ----------
 // What each role may do. Scores, pairs and forfeits: any signed-in member (league decision, Nov 2026).
-const PLAYER = new Set(['setScore', 'setTeamScore', 'setPair', 'setScrPlayer', 'setForfeit', 'clearForfeit', 'setRsvp', 'editPlayer']);
+export const RSVP_KEYS = ['eoyScramble', 'eoyBanquet'];
+const PLAYER = new Set(['setScore', 'setTeamScore', 'setPair', 'setPairs', 'setScrPlayer', 'setForfeit', 'clearForfeit', 'setRsvp', 'editPlayer']);
 const CAPTAIN = new Set([...PLAYER, 'addWeek', 'setWeekType', 'addMatchup', 'deleteMatchup', 'setMatchupTee', 'setGroupTee']);
 // Everything else is Commissioner-only.
 
@@ -80,9 +83,10 @@ export const DESTRUCTIVE = new Set(['deleteWeek', 'deleteWeekRange', 'deleteAllW
 
 /** Returns null if the caller may apply op, otherwise a plain-language reason. */
 export function canDo(op, caller, st) {
-  if (!caller) return 'Please sign in on the Account tab to make changes';
+  if (!caller) return 'Please sign in to make changes';
   const role = roleOf(caller);
   if (role === 'commissioner') return null;
+  if (op.yearId && st && op.yearId !== st.activeYearId) return 'Only the League Commissioner can change a League Year that is not the current one';
   if (role === 'captain' && CAPTAIN.has(op.type)) return checkScoped(op, caller, st, true);
   if (PLAYER.has(op.type)) return checkScoped(op, caller, st, false);
   return 'Only the League Commissioner can do that';
@@ -119,6 +123,16 @@ const OPS = {
   setTeamScore(st, L, op) { const w = week(L, op.weekId), m = matchup(w, op.matchupId); if (!TEAM_FMT[w.type]) throw err('Team scores are only for Scramble and Alternate Shot weeks'); const key = op.side === 'b' ? 'scB' : 'scA'; const a = m[key] || (m[key] = Array(HOLES).fill('')); a[holeIdx(op.hole)] = holeVal(op.value); },
   // ----- pairs -----
   setPair(st, L, op) { const w = week(L, op.weekId), m = matchup(w, op.matchupId); const slot = +op.slot; if (![0, 1].includes(slot)) throw err('Bad pair slot'); const side = op.side === 'pb' ? 'pb' : 'pa'; const pid = str(op.playerId, 20); if (pid && (L.players.find(p => p.id === pid) || {}).team !== (side === 'pa' ? m.a : m.b)) throw err('That player is not on that team'); let p = w.pairs.find(x => x.m === m.id && x.slot === slot); if (!p) { p = { id: uid(), m: m.id, slot, pa: '', pb: '' }; w.pairs.push(p); } p[side] = pid; },
+  setPairs(st, L, op) {
+    const w = week(L, op.weekId), m = matchup(w, op.matchupId); if (TEAM_FMT[w.type]) throw err('Scramble and Alternate Shot weeks use two players per team, not pairs');
+    const list = Array.isArray(op.pairs) ? op.pairs.slice(0, 2) : [];
+    const ok = (pid, tid) => pid === '' || (L.players.find(p => p.id === pid) || {}).team === tid;
+    const next = list.map((p, slot) => ({ slot, pa: str(p && p.pa, 20), pb: str(p && p.pb, 20) }));
+    if (next.some(p => !ok(p.pa, m.a) || !ok(p.pb, m.b))) throw err('That player is not on that team');
+    const ids = next.flatMap(p => [p.pa, p.pb]).filter(Boolean); if (new Set(ids).size !== ids.length) throw err('A player can only be in one pair');
+    w.pairs = w.pairs.filter(p => p.m !== m.id);
+    next.forEach(p => w.pairs.push({ id: uid(), m: m.id, slot: p.slot, pa: p.pa, pb: p.pb }));
+  },
   setScrPlayer(st, L, op) { const w = week(L, op.weekId), m = matchup(w, op.matchupId); const key = op.side === 'b' ? 'scrB' : 'scrA'; const idx = +op.idx; if (![0, 1].includes(idx)) throw err('Bad slot'); const pid = str(op.playerId, 20); if (pid && (L.players.find(p => p.id === pid) || {}).team !== (key === 'scrA' ? m.a : m.b)) throw err('That player is not on that team'); m[key] = m[key] || ['', '']; m[key][idx] = pid; },
   setForfeit(st, L, op) { const w = week(L, op.weekId), m = matchup(w, op.matchupId); if (!['a', 'b', 'tie'].includes(op.winner)) throw err('Pick an outcome first'); m.forfeit = { winner: op.winner, reason: str(op.reason, 120) }; },
   clearForfeit(st, L, op) { const w = week(L, op.weekId), m = matchup(w, op.matchupId); delete m.forfeit; },
@@ -132,22 +146,22 @@ const OPS = {
   deleteWeekRange(st, L, op) { if (!isDate(op.start) || !isDate(op.end)) throw err('Pick both a start and an end date'); if (op.start > op.end) throw err('The start date must be before the end date'); const gone = L.weeks.filter(w => w.date >= op.start && w.date <= op.end); if (!gone.length) throw err('No weeks found in that date range'); L.year.weeks = L.weeks.filter(w => !gone.includes(w)); gone.forEach(w => L.trash.weeks.push({ deletedAt: Date.now(), item: w, hadScores: hasScores(w) })); return { removed: gone.length }; },
   deleteAllWeeks(st, L, op) { const gone = L.weeks; L.year.weeks = []; gone.forEach(w => L.trash.weeks.push({ deletedAt: Date.now(), item: w, hadScores: hasScores(w) })); return { removed: gone.length }; },
   generateSchedule(st, L, op) {
-    if (!isDate(op.startDate)) throw err('Pick a season start date first');
-    if (L.teams.length < 2) throw err('Add at least 2 teams on the Roster tab first');
-    const fmt = WTYPES.includes(op.weekType) ? op.weekType : 'Regular', rr = roundRobin(L.teams.map(t => t.id));
-    let nw = 0, nm = 0; const teeSum = {}, teeCount = {}; L.teams.forEach(t => { teeSum[t.id] = 0; teeCount[t.id] = 0; });
-    const avgRank = id => teeCount[id] ? teeSum[id] / teeCount[id] : 0;
-    rr.forEach((roundPairs, r) => {
-      const dateStr = addDays(op.startDate, r * 7);
-      let wk = L.weeks.find(x => x.date === dateStr);
-      if (!wk) { wk = { id: uid(), date: dateStr, type: fmt, sc: {}, matchups: [], pairs: [] }; L.weeks.push(wk); nw++; }
-      else { if (hasScores(wk)) throw err(`The week of ${dateStr} already has scores entered. Delete it first if you really want to regenerate.`); wk.matchups = []; wk.pairs = []; delete wk.bye; }
-      const real = roundPairs.filter(p => p[0] && p[1]), byePair = roundPairs.find(p => !p[0] || !p[1]);
-      if (byePair) wk.bye = byePair[0] || byePair[1];
-      const ordered = [...real].sort((a, b) => Math.max(avgRank(b[0]), avgRank(b[1])) - Math.max(avgRank(a[0]), avgRank(a[1])));
-      ordered.forEach((pair, i) => { const mins = 972 + 9 * i; wk.matchups.push({ id: uid(), a: pair[0], b: pair[1], tee: to12h(Math.floor(mins / 60) % 24, mins % 60) }); nm++; [pair[0], pair[1]].forEach(tid => { teeSum[tid] += i; teeCount[tid]++; }); });
+    if (!isDate(op.startDate)) throw err('Pick the date of the first league night');
+    if (L.teams.length < 2) throw err('Add at least 2 teams first');
+    const fmt = WTYPES.includes(op.weekType) ? op.weekType : 'Regular';
+    const skip = Array.isArray(op.skip) ? op.skip.slice(0, 52).filter(isDate) : [];
+    const plan = planSchedule(L.teams.map(t => t.id), { startDate: op.startDate, skip, firstTee: str(op.firstTee, 20) || '4:12 PM', gap: op.gap == null ? 9 : op.gap, times: op.times || 1 });
+    const scored = plan.map(r => L.weeks.find(x => x.date === r.date)).find(wk => wk && hasScores(wk));
+    if (scored) throw err(`The week of ${scored.date} already has scores entered. Delete it first if you really want to make the schedule again.`);
+    let nw = 0, nm = 0;
+    plan.forEach(r => {
+      let wk = L.weeks.find(x => x.date === r.date);
+      if (!wk) { wk = { id: uid(), date: r.date, type: fmt, sc: {}, matchups: [], pairs: [] }; L.weeks.push(wk); nw++; }
+      else { wk.matchups = []; wk.pairs = []; delete wk.bye; }
+      if (r.bye) wk.bye = r.bye;
+      r.matchups.forEach(x => { wk.matchups.push({ id: uid(), a: x.a, b: x.b, tee: x.tee }); nm++; });
     });
-    return { weeks: rr.length, matchups: nm, newWeeks: nw };
+    return { weeks: plan.length, matchups: nm, newWeeks: nw };
   },
   // ----- roster -----
   addTeam(st, L, op) { const name = str(op.name, 40); if (!name) throw err('Type a team name first'); if (L.teams.some(t => t.name.toLowerCase() === name.toLowerCase())) throw err('There is already a team with that name'); const t = { id: uid(), name }; L.teams.push(t); return { teamId: t.id }; },
@@ -160,7 +174,39 @@ const OPS = {
     L.playoffs.seeds = L.playoffs.seeds.filter(id => id !== t.id);
     L.trash.teams.push({ deletedAt: Date.now(), item: t, players, removed });
   },
-  addPlayer(st, L, op) { const name = str(op.name, 60); if (!name) throw err('Type the player\'s name first'); if (!L.teams.find(t => t.id === op.team)) throw err('Pick a team for the player'); const id = uid(); L.players.push({ id, person: id, name, team: op.team, email: str(op.email, 120), phone: str(op.phone, 30), hcp0: clampHcp(op.hcp0), role: 'player' }); return { playerId: id }; },
+  addPlayers(st, L, op) {
+    const list = Array.isArray(op.players) ? op.players : []; if (!list.length) throw err('There are no players to add');
+    if (list.length > 200) throw err('Add at most 200 players at a time');
+    const findTeam = name => L.teams.find(t => t.name.toLowerCase() === name.toLowerCase());
+    let newTeams = 0; const rows = list.map((r, i) => {
+      const name = str(r && r.name, 60); if (!name) throw err(`Line ${i + 1} has no name`);
+      let team = r.team && L.teams.find(t => t.id === r.team);
+      if (!team && r.teamName) { const tn = str(r.teamName, 40); team = findTeam(tn); if (!team && tn) { team = { id: uid(), name: tn }; L.teams.push(team); newTeams++; } }
+      if (!team) throw err(`Pick a team for ${name}`);
+      return { name, team: team.id, email: str(r.email, 120), phone: str(r.phone, 30), hcp0: clampHcp(r.hcp0) };
+    });
+    rows.forEach(r => { const id = uid(); L.players.push({ id, person: id, role: 'player', ...r }); });
+    return { added: rows.length, newTeams };
+  },
+  setCaptain(st, L, op) {
+    const t = L.teams.find(x => x.id === op.teamId); if (!t) throw err('Team not found');
+    const pid = str(op.playerId, 20), p = pid && L.players.find(x => x.id === pid);
+    if (pid && (!p || p.team !== t.id)) throw err('That player is not on this team');
+    L.players.filter(x => x.team === t.id && x.role === 'captain' && x.id !== pid).forEach(x => { x.role = 'player'; });
+    if (p && p.role !== 'commissioner') p.role = 'captain';
+  },
+  /** op.person (optional): bring back someone from another League Year, so their account and PIN carry over. */
+  addPlayer(st, L, op) {
+    const name = str(op.name, 60); if (!name) throw err('Type the player\'s name first'); if (!L.teams.find(t => t.id === op.team)) throw err('Pick a team for the player');
+    const id = uid(); let person = id;
+    if (op.person) {
+      const pr = str(op.person, 24);
+      if (!st.years.some(y => y.players.some(p => personOf(p) === pr))) throw err('That player is not in any League Year');
+      if (L.players.some(p => personOf(p) === pr)) throw err(`${name} is already on the list for this League Year`);
+      person = pr;
+    }
+    L.players.push({ id, person, name, team: op.team, email: str(op.email, 120), phone: str(op.phone, 30), hcp0: clampHcp(op.hcp0), role: 'player' }); return { playerId: id };
+  },
   editPlayer(st, L, op) {
     const p = L.players.find(x => x.id === op.playerId); if (!p) throw err('Player not found'); const f = op.fields || {};
     if ('name' in f) { const n = str(f.name, 60); if (!n) throw err('A player\'s name can\'t be empty'); p.name = n; }
@@ -180,21 +226,36 @@ const OPS = {
   },
   emptyTrash(st, L, op) { L.year.trash = { weeks: [], teams: [], players: [] }; },
   // ----- course, years, settings -----
-  setCourse(st, L, op) { const par = (op.par || []).map(v => Math.max(3, Math.min(6, Math.round(+v) || 4))), hcp = (op.hcp || []).map(v => Math.max(1, Math.min(18, Math.round(+v) || 1))); if (par.length !== HOLES || hcp.length !== HOLES) throw err('The course needs 9 holes'); st.course = { par, hcp }; },
+  setCourse(st, L, op) { const par = (op.par || []).map(v => Math.max(3, Math.min(6, Math.round(+v) || 4))), hcp = (op.hcp || []).map(v => Math.max(1, Math.min(18, Math.round(+v) || 1))); if (par.length !== HOLES || hcp.length !== HOLES) throw err('The course needs 9 holes'); st.course = { par, hcp }; st.settings.courseSet = true; },
   setLeagueName(st, L, op) { const n = str(op.name, 60); if (!n) throw err('The league needs a name'); st.settings.leagueName = n; },
   setPlayoffSize(st, L, op) { const n = Math.round(+op.size); if (!(n >= MIN_PLAYOFF && n <= MAX_PLAYOFF)) throw err(`Playoff size must be between ${MIN_PLAYOFF} and ${MAX_PLAYOFF}`); st.settings.playoffSize = n; L.playoffs.links = {}; L.playoffs.overrides = {}; },
-  switchYear(st, L, op) { if (!st.years.find(y => y.id === op.yearId)) throw err('League Year not found'); st.activeYearId = op.yearId; },
+  switchYear(st, L, op) { const y = st.years.find(x => x.id === op.yearId); if (!y) throw err('League Year not found'); st.activeYearId = y.id; delete y.draft; },
+  /**
+   * Start a new League Year as a draft: nobody sees it until the Commissioner switches everyone over.
+   * keep: ids of the current year's players who are coming back (default everyone). copyTeams: false starts with no teams.
+   */
   newYear(st, L, op) {
     const label = str(op.label, 20); if (!label) throw err('Name the new League Year first (e.g. 2027)');
     if (st.years.some(y => y.label.toLowerCase() === label.toLowerCase())) throw err('That League Year name is already used');
-    const c = calc(L), y = emptyYear(label), idMap = {};
-    y.teams = L.teams.map(t => { const nid = uid(); idMap[t.id] = nid; return { id: nid, name: t.name }; });
-    y.players = L.players.map(p => ({ id: uid(), person: personOf(p), name: p.name, team: idMap[p.team] || '', email: p.email || '', phone: p.phone || '', hcp0: c.cur[p.id] != null ? c.cur[p.id] : clampHcp(p.hcp0), role: roleOf(p) }));
-    st.years.push(y); st.activeYearId = y.id; return { yearId: y.id };
+    const d = draftYear(st); if (d) throw err(`League Year ${d.label} is already being set up. Finish it or delete it first.`);
+    if (op.firstNight && !isDate(op.firstNight)) throw err('Pick a real date for the first league night');
+    const c = calc(L), y = emptyYear(label), idMap = {}, copyTeams = op.copyTeams !== false;
+    const keep = Array.isArray(op.keep) ? new Set(op.keep) : null;
+    if (copyTeams) y.teams = L.teams.map(t => { const nid = uid(); idMap[t.id] = nid; return { id: nid, name: t.name }; });
+    y.players = L.players.filter(p => !keep || keep.has(p.id)).map(p => ({ id: uid(), person: personOf(p), name: p.name, team: idMap[p.team] || '', email: p.email || '', phone: p.phone || '', hcp0: c.cur[p.id] != null ? c.cur[p.id] : clampHcp(p.hcp0), role: roleOf(p) === 'captain' && !copyTeams ? 'player' : roleOf(p) }));
+    y.draft = true; y.from = L.year.label || ''; y.fromCount = L.players.length; if (op.firstNight) y.firstNight = op.firstNight;
+    st.years.push(y); if (op.switchNow) { st.activeYearId = y.id; delete y.draft; }
+    return { yearId: y.id };
   },
-  deleteYear(st, L, op) { if (st.years.length <= 1) throw err('You need at least one League Year. Create a new one before deleting this.'); const y = st.years.find(x => x.id === op.yearId); if (!y) throw err('League Year not found'); st.years = st.years.filter(x => x.id !== y.id); if (st.activeYearId === y.id) st.activeYearId = st.years[st.years.length - 1].id; },
+  setFirstNight(st, L, op) { if (op.date && !isDate(op.date)) throw err('Pick a real date'); if (op.date) L.year.firstNight = op.date; else delete L.year.firstNight; },
+  deleteYear(st, L, op) {
+    if (st.years.length <= 1) throw err('You need at least one League Year. Create a new one before deleting this.');
+    const y = st.years.find(x => x.id === op.yearId); if (!y) throw err('League Year not found');
+    st.years = st.years.filter(x => x.id !== y.id);
+    if (st.activeYearId === y.id) { const live = st.years.filter(x => !x.draft); const next = live.length ? live[live.length - 1] : st.years[st.years.length - 1]; st.activeYearId = next.id; delete next.draft; }
+  },
   // ----- playoffs -----
-  generateSeeds(st, L, op) { const ord = seedOrder(L, calc(L)), P = playoffSize(L); if (ord.length < P) throw err(`The playoffs are set to ${P} teams but the league has ${ord.length}. Change the playoff size on the League tab.`); L.playoffs.seeds = ord.slice(0, P).map(x => x.id); L.playoffs.links = {}; L.playoffs.overrides = {}; },
+  generateSeeds(st, L, op) { const ord = seedOrder(L, calc(L)), P = playoffSize(L); if (ord.length < P) throw err(`The playoffs are set to ${P} teams but the league has ${ord.length}. Change the number in League setup, Playoffs.`); L.playoffs.seeds = ord.slice(0, P).map(x => x.id); L.playoffs.links = {}; L.playoffs.overrides = {}; },
   moveSeed(st, L, op) { const po = L.playoffs, i = +op.index, j = i + (+op.dir); if (!(i >= 0 && i < po.seeds.length && j >= 0 && j < po.seeds.length)) throw err('Bad seed move'); const t = po.seeds[i]; po.seeds[i] = po.seeds[j]; po.seeds[j] = t; po.links = {}; po.overrides = {}; },
   linkSlot(st, L, op) {
     const slotId = str(op.slotId, 10); if (!isDate(op.date)) throw err('Pick a date first');
@@ -210,7 +271,8 @@ const OPS = {
   clearOverride(st, L, op) { delete L.playoffs.overrides[str(op.slotId, 10)]; },
   resetPlayoffs(st, L, op) { L.year.playoffs = normPO(); },
   // ----- year-end outing -----
-  setRsvp(st, L, op) { const p = L.players.find(x => x.id === op.playerId); if (!p) throw err('Player not found'); if (!['eoyScramble', 'eoyBanquet'].includes(op.key)) throw err('Bad RSVP'); p[op.key] = !!op.value; },
+  /** value true = coming, false = can't go, null = no answer yet. */
+  setRsvp(st, L, op) { const p = L.players.find(x => x.id === op.playerId); if (!p) throw err('Player not found'); if (!RSVP_KEYS.includes(op.key)) throw err('Bad RSVP'); if (op.value == null || op.value === '') delete p[op.key]; else p[op.key] = op.value === true || op.value === 'true'; },
   generateGroups(st, L, op) { const size = Math.max(2, Math.min(8, Math.round(+op.size) || 4)); L.year.eoyGroupSize = size; const groups = buildGroups(L, calc(L), size, uid); if (!groups.length) throw err('No one has said yes to the Scramble yet'); L.year.eoyGroups = groups; return { groups: groups.length }; },
   swapGroupPlayers(st, L, op) { let ga, ia = -1, gb, ib = -1; L.eoyGroups.forEach(g => { const i = g.players.indexOf(op.a); if (i >= 0) { ga = g; ia = i; } const j = g.players.indexOf(op.b); if (j >= 0) { gb = g; ib = j; } }); if (!ga || !gb) throw err('Player not in a group'); ga.players[ia] = op.b; gb.players[ib] = op.a; },
   setGroupTee(st, L, op) { const g = L.eoyGroups.find(x => x.id === op.groupId); if (!g) throw err('Group not found'); g.tee = str(op.tee, 30); },
@@ -224,7 +286,8 @@ export const OP_TYPES = Object.keys(OPS);
 /** Apply op to st in place. Throws an Error with .status 400 on a bad op. Returns any result info. */
 export function applyOp(st, op) {
   if (!op || typeof op !== 'object' || !OPS[op.type]) throw err('Unknown operation');
-  const L = view(st);
+  if (op.yearId && !st.years.find(y => y.id === op.yearId)) throw err('That League Year no longer exists');
+  const L = view(st, op.yearId);
   return OPS[op.type](st, L, op) || {};
 }
 
@@ -257,7 +320,10 @@ export function validateState(st) {
         if (!isStr(p.email || '', 120) || !isStr(p.phone || '', 30)) return 'player contact';
         if (!Number.isInteger(p.hcp0) || p.hcp0 < 0 || p.hcp0 > MAX_HCP) return 'starting handicap';
         if (!ROLES.includes(roleOf(p))) return 'role';
+        for (const k of RSVP_KEYS) if (k in p && typeof p[k] !== 'boolean') return 'RSVP';
       }
+      if ('draft' in y && y.draft !== true) return 'draft flag';
+      if (y.firstNight && !isDate(y.firstNight)) return 'first league night';
       if (!y.players.some(p => roleOf(p) === 'commissioner')) return 'every League Year needs a Commissioner';
       if (!Array.isArray(y.weeks) || y.weeks.length > 200) return 'weeks';
       const wids = new Set(), dates = new Set();
