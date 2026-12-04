@@ -11,12 +11,13 @@ export function render() {
   const L = core.L, w = thisWeek(L), me = myPlayer(), W = sortedWeeks(L);
   let h = '';
   if (!w) {
-    h += title('This week');
+    h += title('This week') + pinNotice();
     h += `<div class="card empty">No league nights on the schedule yet.${isCommish() ? '<br><button class="btn primary" data-act="go" data-tab="league" data-sub="schedule">Make the schedule</button>' : ''}</div>`;
     return h + needsYou(null);
   }
   const past = w.date < localToday();
   h += title(past && w === W[W.length - 1] ? 'Last league night' : 'This week', `${esc(fmtShort(w.date))} · Week ${W.indexOf(w) + 1} of ${W.length}${w.type !== 'Regular' ? ' · ' + esc(w.type) : ''}`);
+  h += pinNotice();
   if (me) {
     const m = matches(w).find(x => x.a === me.team || x.b === me.team);
     if (m) h += myMatch(w, m);
@@ -82,9 +83,13 @@ function allMatches(w, me) {
   return h + '</div>';
 }
 
+/** Someone else set your PIN: ask you to choose your own. */
+const pinNotice = () => core.me && core.me.pinSetBy ? `<div class="notice"><b>Choose your own PIN.</b> ${esc(core.me.pinSetBy === 'Site owner' ? 'The site owner' : core.me.pinSetBy)} gave you the PIN you signed in with. <button class="btn small" data-act="go" data-tab="account" data-sub="">Choose my PIN</button></div>` : '';
+
 function needsYou(w) {
   if (!isCommish()) return '';
   const L = core.L, items = [];
+  if (core.pinRequests) items.push(`<button class="li" data-act="go" data-tab="league" data-sub="logins"><span class="g"><b>${plural(core.pinRequests, 'person', 'people')} asked for a new PIN</b><small>Open Sign-ins and PINs to give them one</small></span><span class="chev"></span></button>`);
   if (w && w.type === 'Regular') {
     const n = matches(w).filter(m => !m.forfeit && pairsOf(w, m.id).filter(p => p.pa && p.pb).length < 2).length;
     if (n) items.push(`<button class="li" data-act="openMatch" data-week="${attr(w.id)}" data-matchup=""><span class="g"><b>${plural(n, 'matchup')} this week ${n === 1 ? 'has' : 'have'} no pairs</b><small>Open Scores and use Suggest pairs</small></span><span class="chev"></span></button>`);

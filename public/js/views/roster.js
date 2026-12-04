@@ -4,7 +4,6 @@
 // Screens: teams list, team page (captain, players, add, delete), players list (search, filters),
 // player record (one form with Save), add a player, and add several at once (paste or CSV).
 import { core, send, isCommish, isCaptain, myPlayer, work, go, render as rerender } from '../core.js';
-import { api } from '../api.js';
 import { teamPlayers, personOf, roleOf, tname } from '../rules.js';
 import { $, esc, attr, field, options, plural, avatar, back, title, seg, stepper, confirmDialog, toast, showError, download, copyText } from '../ui.js';
 
@@ -140,7 +139,7 @@ function playerRecord(x, p, panel) {
   h += `</div><button class="btn primary block big" style="margin-top:16px" data-act="savePlayer" data-player="${attr(p.id)}">Save changes</button>`;
   if (isCommish()) {
     const btns = [];
-    if (signedUp(p) && !mine) btns.push(`<button class="btn" data-act="resetLogin" data-person="${attr(personOf(p))}" data-name="${attr(p.name)}">Reset PIN</button>`);
+    if (!mine) btns.push(`<button class="btn" data-act="go" data-tab="league" data-sub="logins/${attr(encodeURIComponent(personOf(p)))}">${signedUp(p) ? 'Sign-in and PIN' : 'Set a PIN for them'}</button>`);
     btns.push(`<button class="btn danger" data-act="deletePlayer" data-player="${attr(p.id)}" data-name="${attr(p.name)}">Remove</button>`);
     h += `<div class="btn-row" style="margin-top:10px">${btns.join('')}</div>`;
   }
@@ -235,10 +234,6 @@ export const actions = {
     if (!await confirmDialog({ title: `Remove ${d.name}?`, text: 'Their past scores stay on the scorecards. You can restore them from Recently deleted in League setup for 30 days.', ok: 'Remove player', danger: true })) return;
     core.formOpen = false;
     if (await send(withYear(x, { type: 'deletePlayer', playerId: d.player }))) { toast(`${d.name} moved to Recently deleted`); go(x.tab, 'players', { replace: true }); }
-  },
-  async resetLogin(d) {
-    if (!await confirmDialog({ title: `Reset ${d.name}'s PIN?`, text: 'Their PIN is cleared and any phone or computer they are signed in on is signed out. They set up their account again with the join code, or with their invite link.', ok: 'Reset PIN' })) return;
-    try { await api('/reset', { method: 'POST', body: JSON.stringify({ person: d.person }) }); core.accounts = core.accounts.filter(x => x !== d.person); rerender(true); toast(`${d.name} can now choose a new PIN`); } catch (e) { showError(e.message); }
   },
   async copyInvite(d) { const p = ctx().L.players.find(q => q.id === d.player); if (p && await copyText(inviteLink(p))) toast(`Invite link for ${p.name} copied. Paste it into a text or email.`); else showError('Could not copy the link. Long-press it on the Invites screen instead.'); },
   async addPlayer() {

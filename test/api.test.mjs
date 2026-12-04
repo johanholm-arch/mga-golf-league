@@ -165,3 +165,97 @@ test('a draft League Year: hidden from players, its new players can set up an ac
   r = await op(K, { type: 'switchYear', yearId: yid }); assert.equal(r.status, 200);
   r = await call('POST', 'login', { person: nina.person, pin: '2468' }); assert.equal(r.status, 200);
 });
+
+// ---------- sign-ins and PINs ----------
+const logins = (token, ownerToken) => call('GET', 'logins', null, token, ownerToken ? { 'x-owner-token': ownerToken } : {});
+const manage = (token, body, ownerToken) => call('POST', 'logins', body, token, ownerToken ? { 'x-owner-token': ownerToken } : {});
+
+test('Sign-ins and PINs: the Commissioner sets, unlocks, signs out and resets; others may not', async () => {
+  const { K, P, C, bob, cal } = await setup();
+  assert.equal((await logins(P)).status, 403); assert.equal((await logins(C)).status, 403); assert.equal((await logins(null)).status, 401);
+  let r = await logins(K); assert.equal(r.status, 200);
+  const row = r.body.people.find(x => x.person === bob.person);
+  assert.equal(row.account, true); assert.ok(row.lastIn); assert.equal(row.lockedUntil, null);
+  // the Commissioner can't use this for their own PIN
+  const me = (await get(K)).body.me.person;
+  assert.equal((await manage(K, { action: 'setpin', person: me, pin: '1111' })).status, 400);
+  // set Bob's PIN: his old phone is signed out, the new PIN works, and he is asked to choose his own
+  assert.equal((await manage(K, { action: 'setpin', person: bob.person, pin: '12' })).status, 400);
+  r = await manage(K, { action: 'setpin', person: bob.person, pin: '4321' }); assert.equal(r.status, 200);
+  assert.equal(r.body.people.find(x => x.person === bob.person).setBy, 'Jim Commish');
+  assert.equal((await get(P)).body.me, null);
+  r = await call('POST', 'login', { person: bob.person, pin: '4321' }); assert.equal(r.status, 200);
+  const P2 = r.body.token; assert.equal((await get(P2)).body.me.pinSetBy, 'Jim Commish');
+  r = await call('POST', 'pin', { oldPin: '4321', newPin: '8642' }, P2); assert.equal(r.status, 200);
+  assert.equal((await get(r.body.token)).body.me.pinSetBy, null);
+  // lock Cal out, then unlock
+  for (let i = 0; i < 5; i++) await call('POST', 'login', { person: cal.person, pin: '0000' }, null, { ip: '9.9.9.' + i });
+  r = await logins(K); assert.ok(r.body.people.find(x => x.person === cal.person).lockedUntil);
+  assert.ok(r.body.log.some(e => e.what === 'locked' && e.personName === 'Cal Captain'));
+  r = await manage(K, { action: 'unlock', person: cal.person }); assert.equal(r.body.people.find(x => x.person === cal.person).lockedUntil, null);
+  r = await call('POST', 'login', { person: cal.person, pin: '9999' }, null, { ip: '8.8.8.8' }); assert.equal(r.status, 200);
+  // sign Cal out everywhere, then remove his PIN
+  const C2 = r.body.token;
+  await manage(K, { action: 'signout', person: cal.person }); assert.equal((await get(C2)).body.me, null);
+  r = await manage(K, { action: 'reset', person: cal.person }); assert.equal(r.body.people.find(x => x.person === cal.person).account, false);
+  assert.equal((await manage(K, { action: 'unlock', person: cal.person })).status, 404);
+  // setting a PIN for someone with no account creates it, no join code needed
+  r = await manage(K, { action: 'setpin', person: cal.person, pin: '7777' }); assert.equal(r.body.people.find(x => x.person === cal.person).account, true);
+  assert.equal((await call('POST', 'login', { person: cal.person, pin: '7777' }, null, { ip: '8.8.8.9' })).status, 200);
+  // only the site owner changes roles here
+  assert.equal((await manage(K, { action: 'role', person: cal.person, role: 'commissioner' })).status, 403);
+});
+
+test('Forgot your PIN: the request reaches the Commissioner and clears when a PIN is set', async () => {
+  const { K, bob } = await setup();
+  let r = await call('POST', 'pinrequest', { person: 'nobody' }); assert.equal(r.status, 404);
+  r = await call('POST', 'pinrequest', { person: bob.person }); assert.equal(r.status, 200); assert.deepEqual(r.body.commissioners, ['Jim Commish']);
+  r = await get(K); assert.equal(r.body.pinRequests, 1);
+  assert.ok((await logins(K)).body.people.find(x => x.person === bob.person).asked);
+  await manage(K, { action: 'setpin', person: bob.person, pin: '2222' });
+  assert.equal((await get(K)).body.pinRequests, 0);
+});
+
+test('Site owner: signs in with the owner code, sets any PIN and can make someone Commissioner', async () => {
+  const { K, P, bob } = await setup();
+  // too short an owner code is refused outright
+  delete process.env.OWNER_CODE;
+  let r = await call('POST', 'owner', { code: 'Setup123' }); assert.equal(r.status, 403); assert.match(r.body.error, /OWNER_CODE/);
+  process.env.OWNER_CODE = 'long-enough-owner-code';
+  r = await call('POST', 'owner', { code: 'wrong' }); assert.equal(r.status, 401);
+  r = await call('POST', 'owner', { code: 'long-enough-owner-code' }); assert.equal(r.status, 200);
+  const O = r.body.ownerToken;
+  // a player token is not an owner token, and the owner token is not a player token
+  assert.equal((await logins(P, P)).status, 401);
+  assert.equal((await get(O)).body.me, null);
+  // the owner can set the Commissioner's own PIN (the "I forgot my PIN" rescue)
+  const jim = (await get(K)).body.me.person;
+  r = await manage(null, { action: 'setpin', person: jim, pin: '5555' }, O); assert.equal(r.status, 200);
+  assert.equal((await get(K)).body.me, null);
+  r = await call('POST', 'login', { person: jim, pin: '5555' }); assert.equal(r.status, 200);
+  const K2 = r.body.token;
+  // make Bob a Commissioner
+  r = await manage(null, { action: 'role', person: bob.person, role: 'commissioner' }, O); assert.equal(r.status, 200);
+  assert.equal((await get(P)).body.me.role, 'commissioner');
+  // the league always keeps a Commissioner
+  await manage(null, { action: 'role', person: bob.person, role: 'player' }, O);
+  r = await manage(null, { action: 'role', person: jim, role: 'player' }, O); assert.equal(r.status, 400); assert.match(r.body.error, /Commissioner/);
+  // activity shows who did what
+  const log = (await logins(K2)).body.log;
+  assert.ok(log.some(e => e.what === 'owner-in' && e.byName === 'Site owner'));
+  assert.ok(log.some(e => e.what === 'pin-set' && e.personName === 'Jim Commish' && e.byName === 'Site owner'));
+  // changing the owner code ends owner sign-ins
+  process.env.OWNER_CODE = 'a-different-owner-code';
+  assert.equal((await logins(null, O)).status, 401);
+  // five wrong codes lock owner sign-in
+  for (let i = 0; i < 5; i++) await call('POST', 'owner', { code: 'nope' }, null, { ip: '7.7.7.' + i });
+  r = await call('POST', 'owner', { code: 'a-different-owner-code' }, null, { ip: '7.7.8.1' }); assert.equal(r.status, 429);
+  delete process.env.OWNER_CODE;
+});
+
+test('sign out on all my devices keeps this one signed in', async () => {
+  const { P } = await setup();
+  const r = await call('POST', 'signout-all', null, P); assert.equal(r.status, 200);
+  assert.equal((await get(P)).body.me, null);
+  assert.equal((await get(r.body.token)).body.me.name, 'Bob Player');
+});

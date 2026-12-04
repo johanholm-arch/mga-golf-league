@@ -8,6 +8,7 @@ import { draftYear, activeYear, view } from '../ops.js';
 import { WTYPES, MIN_PLAYOFF, MAX_PLAYOFF, sum, sortedWeeks, localToday, isDate, tname, teamPlayers, roleOf, personOf, planSchedule, playoffSize, calc, teeMinutes } from '../rules.js';
 import { $, esc, attr, field, options, plural, fmtDate, fmtShort, title, back, seg, stepper, confirmDialog, toast, showError, download, copyText, openPrint } from '../ui.js';
 import * as roster from './roster.js';
+import * as logins from './logins.js';
 
 const signedUp = p => core.accounts.includes(personOf(p));
 const site = () => location.origin + location.pathname;
@@ -57,7 +58,9 @@ function checklist(x) {
   h += `<div class="card"><div class="list">${moreLinks()}</div></div>`;
   return h;
 }
-const moreLinks = () => `<button class="li" data-act="go" data-tab="league" data-sub="tools"><span class="g"><b>Backup and Recently deleted</b><small>Download a backup, restore deleted teams, players and weeks</small></span><span class="chev"></span></button>
+const asking = () => core.pinRequests ? `<span class="pill y">${plural(core.pinRequests, 'request')}</span>` : '';
+const moreLinks = () => `<button class="li" data-act="go" data-tab="league" data-sub="logins"><span class="g"><b>Sign-ins and PINs</b><small>Who has an account, set a PIN, unlock, sign out a lost phone</small></span>${asking()}<span class="chev"></span></button>
+  <button class="li" data-act="go" data-tab="league" data-sub="tools"><span class="g"><b>Backup and Recently deleted</b><small>Download a backup, restore deleted teams, players and weeks</small></span><span class="chev"></span></button>
   <button class="li" data-act="go" data-tab="league" data-sub="years"><span class="g"><b>League Years</b><small>${plural(core.S.years.length, 'year')} · switch, look back or delete</small></span><span class="chev"></span></button>`;
 
 /** "Working on" choice when there is more than one year to set up. */
@@ -228,11 +231,12 @@ export function render() {
   else if (sub === 'playoffs') body = playoffsScreen(x);
   else if (sub === 'tools') body = toolsScreen(x);
   else if (sub === 'years') body = yearsScreen();
+  else if (sub === 'logins' || sub.startsWith('logins/')) body = logins.screen(sub);
   else body = (sub && roster.screen(x, sub)) || checklist(x);
   const banner = sub === 'wizard' ? '' : wizBanner();
   if (!window.matchMedia('(min-width: 960px)').matches) return banner + body;
   const on = STEP_OF(sub), st = steps(x);
-  const side = `<nav class="setup-side" aria-label="League setup"><button data-act="go" data-tab="league" data-sub="" class="${!sub ? 'on' : ''}">Checklist</button><h4>${esc(x.year.label)} steps</h4>${st.map(s => `<button data-act="go" data-tab="league" data-sub="${s.id}" class="${on === s.id ? 'on' : ''}">${s.state === 'done' ? '✓ ' : ''}${s.name}</button>`).join('')}<h4>More</h4><button data-act="go" data-tab="league" data-sub="tools" class="${sub === 'tools' ? 'on' : ''}">Backup and Recently deleted</button><button data-act="go" data-tab="league" data-sub="years" class="${sub === 'years' ? 'on' : ''}">League Years</button></nav>`;
+  const side = `<nav class="setup-side" aria-label="League setup"><button data-act="go" data-tab="league" data-sub="" class="${!sub ? 'on' : ''}">Checklist</button><h4>${esc(x.year.label)} steps</h4>${st.map(s => `<button data-act="go" data-tab="league" data-sub="${s.id}" class="${on === s.id ? 'on' : ''}">${s.state === 'done' ? '✓ ' : ''}${s.name}</button>`).join('')}<h4>More</h4><button data-act="go" data-tab="league" data-sub="logins" class="${sub.startsWith('logins') ? 'on' : ''}">Sign-ins and PINs${core.pinRequests ? ` <span class="badge">${core.pinRequests}</span>` : ''}</button><button data-act="go" data-tab="league" data-sub="tools" class="${sub === 'tools' ? 'on' : ''}">Backup and Recently deleted</button><button data-act="go" data-tab="league" data-sub="years" class="${sub === 'years' ? 'on' : ''}">League Years</button></nav>`;
   return `<div class="setup">${side}<div class="setup-main">${banner}${body}</div></div>`;
 }
 

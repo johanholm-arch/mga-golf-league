@@ -10,9 +10,19 @@ export const session = {
   clear() { this.token = null; this.person = null; localStorage.removeItem('mga_token'); localStorage.removeItem('mga_person'); },
 };
 
+/** Site owner sign-in (with the owner code). Kept only until the browser closes. */
+export const owner = {
+  token: (() => { try { return sessionStorage.getItem('mga_owner') || null; } catch { return null; } })(),
+  set(t) { this.token = t; try { sessionStorage.setItem('mga_owner', t); } catch { /* private mode */ } },
+  clear() { this.token = null; try { sessionStorage.removeItem('mga_owner'); } catch { /* private mode */ } },
+};
+
+/** Call the server. opts.owner: also send the site owner's sign-in. */
 export async function api(path, opts = {}) {
   opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
   if (session.token) opts.headers.Authorization = 'Bearer ' + session.token;
+  if (opts.owner && owner.token) opts.headers['X-Owner-Token'] = owner.token;
+  delete opts.owner;
   let r;
   try { r = await fetch(API + path, opts); }
   catch { const e = new Error('Could not reach the league server. Check your connection and try again.'); e.status = 0; throw e; }
