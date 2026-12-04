@@ -61,7 +61,7 @@ test('public state hides contact details and the join code; ETag gives 304', asy
   assert.equal(me.email, 'bob@x.com'); assert.equal(mine.body.me.role, 'player');
   assert.ok(mine.body.state.years[0].players.filter(p => p.id !== me.id).every(p => !('email' in p)));
   const boss = await get(K);
-  assert.equal(boss.body.joinCode.length, 6); assert.ok(boss.body.trash); assert.ok(boss.body.state.years[0].players.every(p => 'email' in p));
+  assert.equal(boss.body.joinCode.length, 6); assert.ok(boss.body.state.years[0].trash); assert.ok(boss.body.state.years[0].players.every(p => 'email' in p));
 });
 
 test('claim needs the join code and a roster name; login locks after 5 wrong PINs', async () => {
@@ -98,7 +98,7 @@ test('players may score but not delete; captains may schedule; nothing without a
   r = await op(P, { type: 'deleteWeek', weekId: wid }); assert.equal(r.status, 403); assert.match(r.body.error, /Commissioner/);
   r = await op(C, { type: 'deleteWeek', weekId: wid }); assert.equal(r.status, 403);
   r = await op(K, { type: 'deleteWeek', weekId: wid }); assert.equal(r.status, 200);
-  assert.equal(r.body.trash.weeks.length, 1);
+  assert.equal(r.body.state.years[0].trash.weeks.length, 1);
   r = await op(K, { type: 'nonsense' }); assert.equal(r.status, 400);
 });
 
@@ -149,4 +149,19 @@ test('data from the previous app version is picked up on first load', async () =
   await s.setJSON('meta', { rev: 17, setupDone: true });
   const r = await get();
   assert.equal(r.body.rev, 17); assert.equal(r.body.needsSetup, false); assert.equal(r.body.state.years[0].players[0].person, 'p1');
+});
+
+test('a draft League Year: hidden from players, its new players can set up an account but sign in only once it starts', async () => {
+  const { K, P, joinCode } = await setup();
+  let r = await op(K, { type: 'newYear', label: '2027', firstNight: '2027-05-03' }); assert.equal(r.status, 200);
+  const yid = r.body.result.yearId;
+  assert.notEqual(r.body.state.activeYearId, yid);
+  const st = r.body.state, A2 = st.years.find(y => y.id === yid).teams[0].id;
+  r = await op(K, { type: 'addPlayer', yearId: yid, name: 'Nina New', team: A2 }); assert.equal(r.status, 200);
+  r = await op(P, { type: 'addPlayer', yearId: yid, name: 'Sneaky', team: A2 }); assert.equal(r.status, 403);
+  const nina = r.body.error && (await get(K)).body.state.years.find(y => y.id === yid).players.find(p => p.name === 'Nina New');
+  r = await call('POST', 'claim', { person: nina.person, pin: '2468', joinCode }); assert.equal(r.status, 200); assert.equal(r.body.pending, true); assert.equal(r.body.year, '2027');
+  r = await call('POST', 'login', { person: nina.person, pin: '2468' }); assert.equal(r.status, 403); assert.match(r.body.error, /once League Year 2027 starts/);
+  r = await op(K, { type: 'switchYear', yearId: yid }); assert.equal(r.status, 200);
+  r = await call('POST', 'login', { person: nina.person, pin: '2468' }); assert.equal(r.status, 200);
 });

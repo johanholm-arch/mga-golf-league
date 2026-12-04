@@ -4,7 +4,7 @@
 // saving at once can never overwrite each other.
 import { getStore } from '@netlify/blobs';
 import crypto from 'node:crypto';
-import { applyOp, canDo, validateState, migrate, pruneTrash, emptyYear, emptyState, view, tooBig } from '../../public/js/ops.js';
+import { applyOp, canDo, validateState, migrate, pruneTrash, emptyYear, emptyState, view, draftYear, tooBig } from '../../public/js/ops.js';
 import { roleOf, personOf } from '../../public/js/rules.js';
 
 const TOKEN_DAYS = 180;
@@ -78,10 +78,12 @@ function publicState(state, caller) {
     const mine = caller && p.id === caller.id, sameTeam = caller && role === 'captain' && p.team === caller.team;
     if (!(role === 'commissioner' || mine || sameTeam)) { delete p.email; delete p.phone; }
   }
-  for (const y of out.years) delete y.trash;   // only the Commissioner sees Recently deleted (sent separately)
+  if (role !== 'commissioner') for (const y of out.years) delete y.trash;   // only the Commissioner sees Recently deleted
   return out;
 }
 const findPerson = (state, person) => state ? view(state).players.find(p => personOf(p) === person) || null : null;
+/** Someone on the roster of the League Year being set up (not yet switched on). */
+const findInDraft = (state, person) => { const d = state && draftYear(state); return d ? d.players.find(p => personOf(p) === person) || null : null; };
 
 export default async (req, context) => {
   const route = new URL(req.url).pathname.replace(/^\/api\/?/, '').replace(/\/$/, '');
@@ -102,7 +104,7 @@ export default async (req, context) => {
       const tag = `"${league.rev}-${caller ? personOf(caller) + roleOf(caller) : 'public'}"`;
       if (req.headers.get('if-none-match') === tag) return new Response(null, { status: 304, headers: { ETag: tag, 'Cache-Control': 'no-store' } });
       const out = { rev: league.rev, needsSetup: !meta.setupDone, accounts: Object.keys(creds), state: league.state ? publicState(league.state, caller) : null, me: caller ? { person: personOf(caller), playerId: caller.id, role: roleOf(caller), name: caller.name } : null };
-      if (commish) { out.joinCode = meta.joinCode || ''; out.trash = view(league.state).trash; }
+      if (commish) out.joinCode = meta.joinCode || '';
       return json(200, out, { ETag: tag });
     }
 
@@ -132,9 +134,10 @@ export default async (req, context) => {
       const person = String(body.person || ''), pin = String(body.pin || ''), code = String(body.joinCode || '').trim().toUpperCase();
       if (!PIN_RE.test(pin)) return fail(400, 'The PIN must be 4 to 6 digits');
       if (!meta.joinCode || !safeEqual(code, meta.joinCode)) return fail(403, 'Wrong join code. Ask your Commissioner or captain for the league\'s join code.');
-      if (!findPerson(league.state, person)) return fail(404, 'That name is not on the Roster for this League Year');
-      if (creds[person]) return fail(409, 'That account is already set up. Sign in instead, or ask the Commissioner to reset it.');
+      if (!findPerson(league.state, person) && !findInDraft(league.state, person)) return fail(404, 'That name is not on the list of players for this League Year');
+      if (creds[person]) return fail(409, 'That account is already set up. Sign in instead, or ask the Commissioner to reset your PIN.');
       creds[person] = { ...hashPin(pin), tv: 0 }; await s.setJSON('creds', creds);
+      if (!findPerson(league.state, person)) return json(200, { pending: true, year: draftYear(league.state).label });
       return json(200, { token: makeToken(person, creds[person]), person });
     }
 
@@ -147,13 +150,13 @@ export default async (req, context) => {
         rec.fails = (rec.fails || 0) + 1; if (rec.fails >= MAX_FAILS) { rec.lockedUntil = Date.now() + LOCK_MINUTES * 6e4; rec.fails = 0; }
         await s.setJSON('creds', creds); return fail(401, rec.lockedUntil ? `Incorrect PIN. Locked for ${LOCK_MINUTES} minutes.` : `Incorrect PIN (${MAX_FAILS - rec.fails} tries left)`);
       }
-      if (!findPerson(league.state, person)) return fail(403, 'You are not on the Roster for the current League Year');
+      if (!findPerson(league.state, person)) { const d = findInDraft(league.state, person) && draftYear(league.state); return fail(403, d ? `Your account is ready. You can sign in once League Year ${d.label} starts.` : 'You are not on the list of players for the current League Year. Ask the Commissioner to add you.'); }
       if (rec.fails || rec.lockedUntil) { delete rec.fails; delete rec.lockedUntil; await s.setJSON('creds', creds); }
       return json(200, { token: makeToken(person, rec), person });
     }
 
-    // Everything below needs a signed-in person on the current Roster
-    if (!caller) return fail(401, 'Please sign in on the Account tab to make changes');
+    // Everything below needs a signed-in person on the current League Year's list of players
+    if (!caller) return fail(401, 'Please sign in to make changes');
 
     if (route === 'pin' && req.method === 'POST') {
       const rec = creds[who]; const oldPin = String(body.oldPin || ''), newPin = String(body.newPin || '');
@@ -166,7 +169,7 @@ export default async (req, context) => {
     if (route === 'reset' && req.method === 'POST') {
       if (!commish) return fail(403, 'Only the League Commissioner can reset a login');
       const person = String(body.person || ''); if (!creds[person]) return fail(404, 'That person has no account to reset');
-      if (person === who) return fail(400, 'Use "Change my PIN" for your own account');
+      if (person === who) return fail(400, 'Use "Change my PIN" in My account for your own PIN');
       delete creds[person]; await s.setJSON('creds', creds);
       return json(200, { ok: true });
     }
@@ -189,16 +192,16 @@ export default async (req, context) => {
       // Apply to the stored copy; if someone else saved in between, reload and apply again.
       let current = league;
       for (let attempt = 0; attempt < 4; attempt++) {
-        const me = findPerson(current.state, who); if (!me) return fail(403, 'You are no longer on the Roster for the current League Year');
+        const me = findPerson(current.state, who); if (!me) return fail(403, 'You are no longer on the list of players for the current League Year');
         const why = canDo(op, me, current.state); if (why) return fail(403, why);
         const next = JSON.parse(JSON.stringify(current.state));
         let result; try { result = applyOp(next, op); } catch (e) { return fail(e.status || 400, e.message); }
         pruneTrash(next);
         const bad = validateState(next); if (bad) return fail(400, 'That change was not saved because it would leave the league in a bad state (' + bad + ')');
         if (tooBig(next)) return fail(413, 'The league data is too large. Delete old League Years or empty Recently deleted.');
-        if (!findPerson(next, who) && roleOf(me) !== 'commissioner') return fail(403, 'You cannot remove yourself from the Roster');
+        if (!findPerson(next, who) && roleOf(me) !== 'commissioner') return fail(403, 'You cannot remove yourself from the league');
         const rev = await saveLeague(s, { rev: current.rev, state: next, etag: current.etag });
-        if (rev) { const after = findPerson(next, who); const out = { rev, result, state: publicState(next, after), me: after ? { person: who, playerId: after.id, role: roleOf(after), name: after.name } : null }; if (roleOf(after) === 'commissioner') out.trash = view(next).trash; return json(200, out); }
+        if (rev) { const after = findPerson(next, who); const out = { rev, result, state: publicState(next, after), me: after ? { person: who, playerId: after.id, role: roleOf(after), name: after.name } : null }; return json(200, out); }
         current = await loadLeague(s);
       }
       return fail(409, 'The league is very busy right now. Your change was not saved. Please try again.');

@@ -1,6 +1,6 @@
 # MGA golf league app
 
-A 9-hole golf league manager: roster, schedule, scorecards, handicaps, standings, playoffs and the year-end outing.
+A 9-hole golf league manager: teams and players, schedule, hole-by-hole scoring, handicaps, standings, playoffs and the year-end outing, with a League setup checklist for the Commissioner.
 Static front end plus one Netlify Function, with league data in Netlify Blobs. Members sign in with their name and a PIN.
 
 Setting it up for a league: see [SETUP-GUIDE.md](SETUP-GUIDE.md).
@@ -13,7 +13,7 @@ Setting it up for a league: see [SETUP-GUIDE.md](SETUP-GUIDE.md).
 | `public/js/rules.js` | The league's rules: handicaps, match scoring, standings, schedule, bracket. Pure functions. |
 | `public/js/ops.js` | Every change as an operation, the permission matrix, validation, migration. Shared by browser and server. |
 | `public/js/api.js`, `core.js`, `app.js`, `ui.js` | Client: server calls, state, navigation, dialogs |
-| `public/js/views/*.js` | One file per tab |
+| `public/js/views/*.js` | One file per section: `home` (This week), `scorecard` (Scores), `standings`, `schedule`, `handicaps`, `playoffs`, `outing`, `stats`, `roster` (Players and teams, also used inside League setup), `league` (League setup: checklist, new-year steps, invites, schedule maker, tools), `account` (sign in, My account) |
 | `netlify/functions/api.mjs` | The server: sign-in, applying operations with conditional writes, revision history, backup |
 | `test/` | Node test suite, including the server function against an in-memory blob store |
 | `scripts/dev.mjs`, `scripts/seed.mjs` | Local preview with sample data |
@@ -30,6 +30,12 @@ SEED=1 npm run dev
 ```
 
 Then open http://localhost:8787. With `SEED=1` a 10-team sample league is created: sign in as "Jim Allen" with PIN 1234 (Commissioner), join code `DEMO`. Without it, the first-time setup code is `demo`. Data lives in memory and resets on restart.
+
+## Screens and navigation
+
+On a phone the bottom bar has This week, Scores, Standings, Schedule and More; on a computer every section is in the top bar. Each screen inside a section (a team, a player, a week being edited) gets its own browser history entry, so the phone's Back button works and a reload keeps you where you were. Forms with several fields (a player's record, the course, My account) have an explicit Save button and are not redrawn by background updates while you type.
+
+A new League Year starts as a private draft (`draft: true` on the year) that only the Commissioner sees and edits (operations carry `yearId`). Players on the draft's list can claim their account early but can only sign in after the Commissioner switches everyone over.
 
 ## How saving works
 
