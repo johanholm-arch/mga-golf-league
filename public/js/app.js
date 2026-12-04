@@ -13,6 +13,7 @@ import * as stats from './views/stats.js';
 import * as roster from './views/roster.js';
 import * as league from './views/league.js';
 import * as account from './views/account.js';
+import * as logins from './views/logins.js';
 
 const I = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -41,7 +42,7 @@ function renderAll() {
   const tabs = visibleTabs();
   // Only fall back once the league (and who is signed in) has loaded, so a reload keeps the tab you were on.
   if (core.loaded && !tabs.find(([id]) => id === core.tab)) { core.tab = 'home'; core.sub = ''; }
-  const todo = isCommish() && S ? league.todoCount() : 0;
+  const todo = isCommish() && S ? league.todoCount() + (core.pinRequests || 0) : 0;
   $('nav').innerHTML = tabs.filter(([id]) => id !== 'account').map(([id, label]) => `<button data-act="tab" data-tab="${id}" class="${id === core.tab ? 'on' : ''}" ${id === core.tab ? 'aria-current="page"' : ''}>${esc(SHORT[id] || label)}${id === 'league' && todo ? `<span class="badge" aria-label="${todo} to do">${todo}</span>` : ''}</button>`).join('');
   const moreOn = !PRIMARY.includes(core.tab);
   $('bar').innerHTML = PRIMARY.map(id => { const t = tabs.find(x => x[0] === id); return `<button data-act="tab" data-tab="${id}" class="${id === core.tab ? 'on' : ''}" ${id === core.tab ? 'aria-current="page"' : ''}>${I[id]}${esc(id === 'scorecard' ? 'Scores' : t[1])}</button>`; }).join('')
@@ -79,7 +80,7 @@ const ACTIONS = Object.assign({
   bump: d => { const i = $(d.target); if (!i) return; const min = +(i.min || 0), max = +(i.max || 99); i.value = String(Math.max(min, Math.min(max, (Math.round(+i.value) || 0) + (+d.d)))); i.dispatchEvent(new Event('change', { bubbles: true })); },
   /** Segmented choice inside a form: highlight it and remember it in a hidden input. */
   segPick: (d, el) => { el.parentElement.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', String(b === el)); }); const t = $(d.target); if (t) { t.value = d.value; t.dispatchEvent(new Event('change', { bubbles: true })); } },
-}, ...Object.values(VIEWS).map(v => v.actions || {}));
+}, ...Object.values(VIEWS).map(v => v.actions || {}), logins.actions);
 const CHANGES = Object.assign({}, ...Object.values(VIEWS).map(v => v.changes || {}));
 const INPUTS = Object.assign({}, ...Object.values(VIEWS).map(v => v.inputs || {}));
 

@@ -5,14 +5,14 @@ import { sendOp, session, fetchState, resetEtag } from './api.js';
 import { showError, clearError } from './ui.js';
 
 export const core = {
-  S: null, L: null, c: null, me: null, rev: 0, accounts: [], needsSetup: false, joinCode: '', loaded: false,
+  S: null, L: null, c: null, me: null, rev: 0, accounts: [], needsSetup: false, joinCode: '', loaded: false, pinRequests: 0,
   tab: localStorage.getItem('mga_tab') || 'home',
   sub: '',          // screen within the tab, e.g. 'player/abc' or 'edit/w1'
   invite: null,     // { code, person } from an invite link
   ui: {
     wk: null, match: null, hole: 0, scoreMode: null, schedWk: null, statsWk: null, statsTab: 'week', more: false,
     hcpOpen: new Set(), hcpSort: 'team', poRound: null, playerFilter: 'all', setupYearId: null, wiz: null, wizStep: null,
-    sched: null, bulk: null,
+    sched: null, bulk: null, logins: null, asked: null, claimDone: null,
   },
   render: null,   // set by app.js
   dirty: false,
@@ -51,6 +51,7 @@ export function applyServer(d) {
   if ('needsSetup' in d) core.needsSetup = !!d.needsSetup;
   if ('me' in d) { core.me = d.me; if (d.me) core.me.playerId = d.me.playerId; }
   if ('joinCode' in d) core.joinCode = d.joinCode;
+  if ('pinRequests' in d) core.pinRequests = d.pinRequests;
   core.loaded = true;
   if (core.S) refresh();
 }

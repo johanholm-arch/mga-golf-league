@@ -1,10 +1,11 @@
 // Sign in in two steps (find your name, then type your PIN), setting up an account (also from an invite
 // link), first-time setup of the league, and My account: your details, PIN, text size and colours.
 import { core, send, load, go, signedIn, myPlayer, render as rerender } from '../core.js';
-import { api, session, resetEtag } from '../api.js';
+import { api, session, owner, resetEtag } from '../api.js';
+import * as logins from './logins.js';
 import { draftYear } from '../ops.js';
 import { personOf, roleOf, tname } from '../rules.js';
-import { $, esc, attr, field, avatar, back, title, seg, toast, showError, clearError } from '../ui.js';
+import { $, esc, attr, field, avatar, back, title, seg, toast, showError, clearError, confirmDialog } from '../ui.js';
 
 const ROLE_NAME = { commissioner: 'League Commissioner', captain: 'Team Captain', player: 'Player' };
 const hasAccount = p => core.accounts.includes(personOf(p));
@@ -19,6 +20,14 @@ function findPerson(person) {
   const q = d && d.players.find(x => personOf(x) === person); return q ? { p: q, L: { teams: d.teams }, draft: d } : null;
 }
 
+/** "Forgot your PIN?" on the sign-in screen: send the Commissioner a request. */
+function forgot(person) {
+  const a = core.ui.asked;
+  if (a && a.person === person) return `<p class="notice" style="margin:12px 0 0;text-align:left">✓ ${esc(a.to)} can see your request on the This week screen and will give you a new PIN. Asked at ${esc(a.at)}.</p>`;
+  return `<p class="muted small" style="margin-bottom:0">Forgot your PIN? <button class="btn link" data-act="askPin" data-person="${attr(person)}">Ask for a new PIN</button></p>`;
+}
+const ownerLink = () => `<p class="muted small" style="text-align:center">Running this website? <button class="btn link" data-act="go" data-tab="account" data-sub="owner">Site owner sign-in</button></p>`;
+
 // ---------- display settings (this device only) ----------
 function prefs() {
   let theme = 'auto', size = 'normal'; try { theme = localStorage.getItem('mga_theme') || 'auto'; size = localStorage.getItem('mga_size') || 'normal'; } catch { /* private mode */ }
@@ -32,8 +41,9 @@ function prefs() {
 export function render() {
   if (core.needsSetup) return bootstrapScreen();
   if (!core.S) return '<div class="card empty">No league data yet.</div>';
-  if (signedIn()) return myAccount();
   const sub = core.sub;
+  if (sub === 'owner' || sub.startsWith('owner/')) return owner.token ? logins.screen(sub) : logins.ownerSignIn();
+  if (signedIn()) return myAccount();
   if (core.ui.claimDone) return claimDoneScreen();
   if (sub.startsWith('pin/')) return pinScreen(sub.slice(4));
   if (sub.startsWith('claim/')) return claimScreen(sub.slice(6));
@@ -54,7 +64,7 @@ function findName(setupOnly) {
     <div class="list">${ps.map(p => `<button class="li" data-act="go" data-tab="account" data-sub="${hasAccount(p) ? 'pin' : 'claim'}/${attr(personOf(p))}" data-name="${attr(p.name.toLowerCase())}">${avatar(p.name)}<span class="g"><b>${esc(p.name)}</b><small>${esc(teamOf(p))}</small></span>${hasAccount(p) ? '' : '<span class="pill y">First time</span>'}<span class="chev"></span></button>`).join('') || `<p class="muted">${setupOnly ? 'Everyone on the list already has an account. Go back and sign in instead.' : 'Nobody is on the list yet.'}</p>`}</div>
     <p class="muted small hide" id="pfNone">Nobody by that name.</p>
     <p class="muted small">Not on the list? Ask ${esc(commishNames())} to add you.${setupOnly ? ' <button class="btn link" data-act="go" data-tab="account" data-sub="">Already set up? Sign in</button>' : ''}</p></div>`;
-  return h + prefs();
+  return h + prefs() + ownerLink();
 }
 
 function pinScreen(person) {
@@ -64,7 +74,7 @@ function pinScreen(person) {
   h += `<div class="card" style="text-align:center">${avatar(f.p.name, 'lg')}<h2 style="margin:8px 0 0">${esc(f.p.name)}</h2><p class="muted" style="margin-top:2px">${esc(tname(f.L, f.p.team))}</p>
     <div style="display:flex;flex-direction:column;align-items:center;gap:6px;margin-top:10px">${pinInput('li_pin', 'Step 2: your PIN', true, 'login')}${showPins()}</div>
     <button class="btn primary block big" style="margin-top:12px" data-act="login" data-person="${attr(person)}">Sign in</button>
-    <p class="muted small" style="margin-bottom:0">Forgot your PIN? Ask ${esc(commishNames())} to reset it.</p></div>`;
+    ${forgot(person)}</div>`;
   return h;
 }
 
@@ -72,7 +82,7 @@ function claimScreen(person) {
   const f = findPerson(person), inv = core.invite && core.invite.code ? core.invite.code : '';
   let h = back('Find your name', 'account', 'claim');
   if (!f) return h + `<div class="card empty">That name is not on the list. Ask ${esc(commishNames())} to add you.</div>`;
-  if (hasAccount(f.p)) return h + `<div class="card empty">${esc(f.p.name)} already has an account.<br><button class="btn primary" data-act="go" data-tab="account" data-sub="pin/${attr(person)}">Sign in</button><p class="muted small">Forgot your PIN? Ask ${esc(commishNames())} to reset it.</p></div>`;
+  if (hasAccount(f.p)) return h + `<div class="card empty">${esc(f.p.name)} already has an account.<br><button class="btn primary" data-act="go" data-tab="account" data-sub="pin/${attr(person)}">Sign in</button>${forgot(person)}</div>`;
   h += title('Set up your account');
   h += `<div class="card">${avatar(f.p.name, 'lg')}<p class="lead" style="margin:8px 0 14px">Setting up the account for <b>${esc(f.p.name)}</b> (${esc(tname(f.L, f.p.team))}).<br><span class="muted small">Not you? <button class="btn link" data-act="go" data-tab="account" data-sub="claim">Pick another name</button></span></p>
     <div class="form-grid">${inv ? `<p style="margin:0"><b>✓ Join code ${esc(inv)}</b><br><span class="muted small">Filled in from your invite link.</span></p><input type="hidden" id="cl_code" value="${attr(inv)}">` : field('Join code', '<input id="cl_code" class="short" autocomplete="off" autocapitalize="characters" maxlength="20">', 'Ask your Commissioner or captain for it.')}
@@ -100,12 +110,15 @@ function myAccount() {
   const me = myPlayer(), L = core.L;
   let h = title('My account');
   h += `<div class="card"><div class="row center" style="margin:0">${avatar(core.me.name, 'lg')}<div><h2 style="margin:0">${esc(core.me.name)}</h2><span class="muted">${me ? esc(tname(L, me.team)) + ' · ' : ''}${ROLE_NAME[roleOf(core.me)]}</span></div></div></div>`;
+  const given = core.me.pinSetBy, pinCard = `<div class="card"><details ${given ? 'open' : ''}><summary>Change my PIN</summary><div class="form-grid" style="margin-top:10px">${pinInput('cp_old', given ? 'The PIN you were given' : 'Current PIN')}${pinInput('cp_new', 'New PIN (4 to 6 numbers)')}${pinInput('cp_new2', 'Type the new PIN again', false, 'changePin')}</div><div class="row center">${showPins()}<button class="btn primary" data-act="changePin">Change PIN</button></div></details></div>`;
+  if (given) h += `<div class="notice"><b>${esc(given === 'Site owner' ? 'The site owner' : given)} gave you this PIN.</b> Choose your own below so only you know it.</div>` + pinCard;
   if (me) h += `<div class="card" data-form="1"><h2>Your details</h2><div class="form-grid">${field('Name', `<input id="me_name" value="${attr(me.name)}" maxlength="60" autocomplete="name">`)}${field('Phone', `<input id="me_phone" type="tel" value="${attr(me.phone || '')}" maxlength="30" autocomplete="tel">`)}${field('Email', `<input id="me_email" type="email" value="${attr(me.email || '')}" maxlength="120" autocomplete="email">`)}</div>
     <p class="muted small">Your phone and email are only shown to you, your captain and the Commissioner.</p><button class="btn primary block" data-act="saveMe">Save my details</button></div>`;
-  h += `<div class="card"><details><summary>Change my PIN</summary><div class="form-grid" style="margin-top:10px">${pinInput('cp_old', 'Current PIN')}${pinInput('cp_new', 'New PIN (4 to 6 numbers)')}${pinInput('cp_new2', 'Type the new PIN again', false, 'changePin')}</div><div class="row center">${showPins()}<button class="btn primary" data-act="changePin">Change PIN</button></div></details></div>`;
+  if (!given) h += pinCard;
   h += prefs();
-  h += `<div class="card"><p class="muted small" style="margin-top:0">You stay signed in on this device for 6 months. Sign out on a shared computer.</p><button class="btn block" data-act="signOut">Sign out</button></div>`;
-  return h;
+  h += `<div class="card"><p class="muted small" style="margin-top:0">You stay signed in on this device for 6 months. Sign out on a shared computer.</p><button class="btn block" data-act="signOut">Sign out</button>
+    <p class="muted small">Lost your phone, or signed in on someone else's? This signs you out everywhere except here.</p><button class="btn block" data-act="signOutAll">Sign out on all my other devices</button></div>`;
+  return h + ownerLink();
 }
 
 // ---------- actions ----------
@@ -138,7 +151,19 @@ export const actions = {
   claimDoneOk() { core.ui.claimDone = null; go('home', '', { replace: true }); },
   async changePin() {
     clearError(); if (!pinOk(v('cp_new'), v('cp_new2'))) return;
-    try { const d = await api('/pin', { method: 'POST', body: JSON.stringify({ oldPin: v('cp_old'), newPin: v('cp_new') }) }); session.set(d); toast('PIN changed'); rerender(true); } catch (e) { showError(e.message); }
+    try { const d = await api('/pin', { method: 'POST', body: JSON.stringify({ oldPin: v('cp_old'), newPin: v('cp_new') }) }); session.set(d); core.me.pinSetBy = null; resetEtag(); toast('PIN changed'); rerender(true); } catch (e) { showError(e.message); }
+  },
+  async askPin(d) {
+    clearError();
+    try {
+      const r = await api('/pinrequest', { method: 'POST', body: JSON.stringify({ person: d.person }) });
+      core.ui.asked = { person: d.person, to: r.commissioners && r.commissioners.length ? r.commissioners.join(' or ') : 'The Commissioner', at: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) };
+      toast('Your request is sent'); rerender(true);
+    } catch (e) { showError(e.message); }
+  },
+  async signOutAll() {
+    if (!await confirmDialog({ title: 'Sign out on all your other devices?', text: 'Any other phone or computer signed in as you is signed out. You stay signed in here.', ok: 'Sign them out' })) return;
+    try { const d = await api('/signout-all', { method: 'POST', body: '{}' }); session.set(d); toast('Signed out on your other devices'); } catch (e) { showError(e.message); }
   },
   async saveMe() {
     const me = myPlayer(); if (!me) return;
