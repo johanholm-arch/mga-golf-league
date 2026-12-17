@@ -1,8 +1,8 @@
 // Service worker for the home screen app. Network first, always: when online, every file comes fresh
 // from the server, so an update reaches everyone straight away. The last copy of each file is kept
 // only so the app still opens without a connection (it then shows "You're offline").
-// League data (/api/...) is never stored here.
-const CACHE = 'league-app-v1';
+// League data (/api/...) is never stored here. It also shows tee time reminders sent by the league's server.
+const CACHE = 'league-app-v2';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil((async () => {
@@ -41,4 +41,34 @@ self.addEventListener('fetch', e => {
       throw err;
     }
   })());
+});
+
+// ---------- tee time reminders ----------
+// The server sends { title, body, tag, url }. Shown as a phone notification; tapping it opens This week.
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : '' }; }
+  const url = typeof d.url === 'string' && d.url.startsWith('/') && !d.url.startsWith('//') ? d.url : '/';
+  const tag = typeof d.tag === 'string' ? d.tag.slice(0, 80) : '';
+  e.waitUntil(self.registration.showNotification(String(d.title || 'League').slice(0, 80), {
+    body: String(d.body || '').slice(0, 240), icon: '/icons/icon-192.png', badge: '/icons/badge-96.png', data: { url },
+    ...(tag ? { tag, renotify: true } : {}),
+  }));
+});
+
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.url) || '/', self.location.origin);
+  e.waitUntil((async () => {
+    const open = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).find(c => new URL(c.url).origin === self.location.origin);
+    if (open) { try { await open.focus(); } catch { /* still tell it */ } open.postMessage({ type: 'open', tab: 'home' }); return; }
+    await self.clients.openWindow(url.href);
+  })());
+});
+
+// The phone renewed its notification address: sign up again with the same key. The app tells the
+// league about the new address the next time it's opened (see alerts.js).
+self.addEventListener('pushsubscriptionchange', e => {
+  const opts = e.oldSubscription && e.oldSubscription.options;
+  if (opts && opts.applicationServerKey) e.waitUntil(self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: opts.applicationServerKey }).catch(() => {}));
 });

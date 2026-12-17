@@ -6,6 +6,7 @@ import { getStore } from '@netlify/blobs';
 import crypto from 'node:crypto';
 import { applyOp, canDo, validateState, migrate, pruneTrash, emptyYear, emptyState, view, draftYear, tooBig } from '../../public/js/ops.js';
 import { roleOf, personOf, ROLES, appName } from '../../public/js/rules.js';
+import { pushKeys, readSubscription, addSub, dropSubs, loadSubs, saveSubs, subId, sendPush, leadText, notifyChanges } from '../lib/push.mjs';
 
 const TOKEN_DAYS = 180;
 const MAX_FAILS = 5, LOCK_MINUTES = 15;
@@ -128,11 +129,12 @@ function nameOf(state, person) {
 }
 const openRequests = (meta, state) => { const ppl = everyone(state), cut = Date.now() - ASK_DAYS * 864e5; return Object.entries(meta.requests || {}).filter(([k, at]) => at > cut && ppl.has(k)); };
 /** What the Commissioner and the site owner see on Sign-ins and PINs. */
-function loginsPayload(state, creds, meta, log) {
-  const now = Date.now(), asked = Object.fromEntries(openRequests(meta, state));
+function loginsPayload(state, creds, meta, log, subs = {}) {
+  const now = Date.now(), asked = Object.fromEntries(openRequests(meta, state)), alerts = {};
+  for (const x of Object.values(subs)) alerts[x.person] = (alerts[x.person] || 0) + 1;
   const people = [...everyone(state).values()].map(x => {
     const r = creds[x.person];
-    return { ...x, account: !!r, lastIn: (r && r.lastIn) || null, lockedUntil: r && r.lockedUntil > now ? r.lockedUntil : null, fails: (r && r.fails) || 0, asked: asked[x.person] || null, setBy: r && r.setBy ? nameOf(state, r.setBy) : null, setAt: (r && r.setAt) || null };
+    return { ...x, account: !!r, lastIn: (r && r.lastIn) || null, lockedUntil: r && r.lockedUntil > now ? r.lockedUntil : null, fails: (r && r.fails) || 0, asked: asked[x.person] || null, setBy: r && r.setBy ? nameOf(state, r.setBy) : null, setAt: (r && r.setAt) || null, alerts: alerts[x.person] || 0 };
   }).sort((a, b) => a.name.localeCompare(b.name));
   return {
     people, ownerVar: process.env.OWNER_CODE ? 'OWNER_CODE' : 'SETUP_CODE', ownerReady: ownerCode().length >= OWNER_MIN,
@@ -170,6 +172,7 @@ function manifest(set) {
 export default async (req, context) => {
   const route = new URL(req.url).pathname.replace(/^\/api\/?/, '').replace(/\/$/, '');
   const ip = (context && context.ip) || req.headers.get('x-nf-client-connection-ip') || '';
+  const origin = new URL(req.url).origin;
   try {
     const s = store();
     let body = {};
@@ -275,7 +278,7 @@ export default async (req, context) => {
     if (route === 'logins') {
       const owner = readOwner(req);
       if (!owner && !commish) return req.headers.get('x-owner-token') ? fail(401, 'Your site owner sign-in has ended. Sign in again with the owner code.') : fail(caller ? 403 : 401, 'Only the League Commissioner or the site owner can manage sign-ins');
-      if (req.method === 'GET') return json(200, loginsPayload(league.state, creds, meta, await loadLog(s)));
+      if (req.method === 'GET') return json(200, loginsPayload(league.state, creds, meta, await loadLog(s), await loadSubs(s)));
       if (req.method !== 'POST') return fail(404, 'Not found');
       const action = String(body.action || ''), person = String(body.person || ''), by = owner ? 'owner' : who, x = everyone(league.state).get(person);
       if (!x) return fail(404, 'That person is not on the list of players');
@@ -284,13 +287,14 @@ export default async (req, context) => {
       if (action === 'setpin') {
         const pin = String(body.pin || ''); if (!PIN_RE.test(pin)) return fail(400, 'The PIN must be 4 to 6 numbers');
         creds[person] = { ...hashPin(pin), tv: ((rec && rec.tv) || 0) + 1, setBy: by, setAt: Date.now(), ...(rec && rec.lastIn ? { lastIn: rec.lastIn } : {}) };
-        await s.setJSON('creds', creds); await clearAsk(); await logAuth(s, 'pin-set', person, by);
+        await s.setJSON('creds', creds); await clearAsk(); await dropSubs(s, person); await logAuth(s, 'pin-set', person, by);
       } else if (['reset', 'unlock', 'signout'].includes(action)) {
         if (!rec) return fail(404, `${x.name} has no account yet`);
         if (action === 'reset') { delete creds[person]; await clearAsk(); }
         if (action === 'unlock') { delete rec.fails; delete rec.lockedUntil; }
         if (action === 'signout') rec.tv = (rec.tv || 0) + 1;
-        await s.setJSON('creds', creds); await logAuth(s, { reset: 'pin-reset', unlock: 'unlocked', signout: 'signed-out-all' }[action], person, by);
+        await s.setJSON('creds', creds); if (action !== 'unlock') await dropSubs(s, person);
+        await logAuth(s, { reset: 'pin-reset', unlock: 'unlocked', signout: 'signed-out-all' }[action], person, by);
       } else if (action === 'role') {
         if (!owner) return fail(403, 'Commissioners change roles on the player\'s record (Players and teams)');
         const role = String(body.role || ''); if (!ROLES.includes(role)) return fail(400, 'Unknown role');
@@ -299,11 +303,35 @@ export default async (req, context) => {
         if (r.error) return fail(r.status, r.error);
         league.state = r.state; await logAuth(s, 'role', person, by, role);
       } else return fail(400, 'Unknown action');
-      return json(200, loginsPayload(league.state, creds, meta, await loadLog(s)));
+      return json(200, loginsPayload(league.state, creds, meta, await loadLog(s), await loadSubs(s)));
+    }
+
+    // ----- Tee time reminders: the league's public push key, and turning a phone off (by its address) -----
+    if (route === 'pushkey' && req.method === 'GET') return json(200, { publicKey: (await pushKeys(s, origin)).publicKey });
+    if (route === 'push/off' && req.method === 'POST') {
+      const subs = await loadSubs(s), id = subId(body.endpoint || '');
+      if (subs[id]) { delete subs[id]; await saveSubs(s, subs); }
+      return json(200, { on: false });
     }
 
     // Everything below needs a signed-in person on the current League Year's list of players
     if (!caller) return fail(401, 'Please sign in to make changes');
+
+    // ----- Tee time reminders for this phone: turn on or change, check, send a test -----
+    if (route === 'push' && req.method === 'POST') {
+      const r = readSubscription(body, who); if (r.error) return fail(400, r.error);
+      if (!await addSub(s, r.rec)) return fail(507, 'The league has too many phones signed up for reminders');
+      return json(200, { on: true, lead: r.rec.lead, changes: r.rec.changes });
+    }
+    if ((route === 'push/status' || route === 'push/test') && req.method === 'POST') {
+      const sub = (await loadSubs(s))[subId(body.endpoint || '')];
+      if (!sub || sub.person !== who) return route === 'push/status' ? json(200, { on: false }) : fail(404, 'Reminders are not on for this phone. Turn them on first.');
+      if (route === 'push/status') return json(200, { on: true, lead: sub.lead, changes: sub.changes });
+      const st = await sendPush(await pushKeys(s, origin), sub, { title: 'Reminders are on', body: `You'll get a message ${leadText(sub.lead)}${sub.changes ? ', and when it changes' : ''}.`, tag: 'test', url: '/#home' }, { ttl: 600 });
+      if (st === 404 || st === 410) { const subs = await loadSubs(s); delete subs[subId(body.endpoint)]; await saveSubs(s, subs); return fail(410, 'This phone\'s sign-up for reminders has expired. Tap Turn on reminders to sign up again.'); }
+      if (!(st >= 200 && st < 300)) return fail(502, 'Could not reach this phone\'s notification service. Check the connection and try again.');
+      return json(200, { ok: true });
+    }
 
     if (route === 'pin' && req.method === 'POST') {
       const rec = creds[who]; const oldPin = String(body.oldPin || ''), newPin = String(body.newPin || '');
@@ -317,6 +345,7 @@ export default async (req, context) => {
     // Sign out on every other phone or computer; this device gets a fresh token.
     if (route === 'signout-all' && req.method === 'POST') {
       const rec = creds[who]; rec.tv = (rec.tv || 0) + 1; await s.setJSON('creds', creds);
+      await dropSubs(s, who, String(body.keep || ''));   // reminders stop on the other phones too
       await logAuth(s, 'signed-out-all', who, who);
       return json(200, { token: makeToken(who, rec), person: who });
     }
@@ -325,7 +354,7 @@ export default async (req, context) => {
       if (!commish) return fail(403, 'Only the League Commissioner can reset a login');
       const person = String(body.person || ''); if (!creds[person]) return fail(404, 'That person has no account to reset');
       if (person === who) return fail(400, 'Use "Change my PIN" in My account for your own PIN');
-      delete creds[person]; await s.setJSON('creds', creds);
+      delete creds[person]; await s.setJSON('creds', creds); await dropSubs(s, person);
       if (meta.requests && meta.requests[person]) { delete meta.requests[person]; await s.setJSON('meta', meta); }
       await logAuth(s, 'pin-reset', person, who);
       return json(200, { ok: true });
@@ -358,7 +387,11 @@ export default async (req, context) => {
         if (tooBig(next)) return fail(413, 'The league data is too large. Delete old League Years or empty Recently deleted.');
         if (!findPerson(next, who) && roleOf(me) !== 'commissioner') return fail(403, 'You cannot remove yourself from the league');
         const rev = await saveLeague(s, { rev: current.rev, state: next, etag: current.etag });
-        if (rev) { const after = findPerson(next, who); const out = { rev, result, state: publicState(next, after), me: after ? meOf(next, who, after, creds) : null }; return json(200, out); }
+        if (rev) {
+          // Tee time or date changed for a league night this coming week: tell both teams (never fails the change).
+          try { await notifyChanges(s, current.state, next, who, origin); } catch (e) { console.log('Tee time notices not sent: ' + e.message); }
+          const after = findPerson(next, who); const out = { rev, result, state: publicState(next, after), me: after ? meOf(next, who, after, creds) : null }; return json(200, out);
+        }
         current = await loadLeague(s);
       }
       return fail(409, 'The league is very busy right now. Your change was not saved. Please try again.');

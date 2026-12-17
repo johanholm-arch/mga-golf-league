@@ -9,8 +9,10 @@ import { fileURLToPath } from 'node:url';
 process.env.SESSION_SECRET ||= 'local-dev-secret-not-for-production';
 process.env.SETUP_CODE ||= 'demo';
 process.env.OWNER_CODE ||= 'demo-owner-code';
+process.env.PUSH_ALLOW_LOCAL ||= '1';   // lets local test pages stand in for a phone's push service
 const PUB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const { default: handler } = await import('../netlify/functions/api.mjs');
+const { default: reminders } = await import('../netlify/functions/reminders.mjs');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 
 const port = +(process.env.PORT || 8787);
@@ -27,6 +29,7 @@ http.createServer(async (req, res) => {
 }).listen(port, async () => {
   console.log(`League preview on http://localhost:${port}  (setup code: ${process.env.SETUP_CODE}, site owner code: ${process.env.OWNER_CODE})`);
   if (process.env.SEED) await seed();
+  setInterval(() => reminders().catch(e => console.log('Reminders: ' + e.message)), 60000);   // Netlify runs it every 10 minutes
 });
 
 async function seed() {

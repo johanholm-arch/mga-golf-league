@@ -4,6 +4,7 @@ import { core, send, load, go, signedIn, myPlayer, render as rerender } from '..
 import { api, session, owner, resetEtag } from '../api.js';
 import * as logins from './logins.js';
 import * as install from '../install.js';
+import * as alerts from '../alerts.js';
 import { draftYear } from '../ops.js';
 import { personOf, roleOf, tname } from '../rules.js';
 import { $, esc, attr, field, avatar, back, title, seg, toast, showError, clearError, confirmDialog } from '../ui.js';
@@ -46,6 +47,7 @@ export function render() {
   const sub = core.sub;
   if (sub === 'owner' || sub.startsWith('owner/')) return owner.token ? logins.screen(sub) : logins.ownerSignIn();
   if (sub === 'install') return install.screen();
+  if (sub === 'alerts' && signedIn()) return alerts.screen();
   if (signedIn()) return myAccount();
   if (core.ui.claimDone) return claimDoneScreen();
   if (sub.startsWith('pin/')) return pinScreen(sub.slice(4));
@@ -118,7 +120,7 @@ function myAccount() {
   if (me) h += `<div class="card" data-form="1"><h2>Your details</h2><div class="form-grid">${field('Name', `<input id="me_name" value="${attr(me.name)}" maxlength="60" autocomplete="name">`)}${field('Phone', `<input id="me_phone" type="tel" value="${attr(me.phone || '')}" maxlength="30" autocomplete="tel">`)}${field('Email', `<input id="me_email" type="email" value="${attr(me.email || '')}" maxlength="120" autocomplete="email">`)}</div>
     <p class="muted small">Your phone and email are only shown to you, your captain and the Commissioner.</p><button class="btn primary block" data-act="saveMe">Save my details</button></div>`;
   if (!given) h += pinCard;
-  h += install.accountCard() + prefs();
+  h += alerts.accountCard() + install.accountCard() + prefs();
   h += `<div class="card"><p class="muted small" style="margin-top:0">You stay signed in on this device for 6 months. Sign out on a shared computer.</p><button class="btn block" data-act="signOut">Sign out</button>
     <p class="muted small">Lost your phone, or signed in on someone else's? This signs you out everywhere except here.</p><button class="btn block" data-act="signOutAll">Sign out on all my other devices</button></div>`;
   return h + ownerLink();
@@ -166,7 +168,7 @@ export const actions = {
   },
   async signOutAll() {
     if (!await confirmDialog({ title: 'Sign out on all your other devices?', text: 'Any other phone or computer signed in as you is signed out. You stay signed in here.', ok: 'Sign them out' })) return;
-    try { const d = await api('/signout-all', { method: 'POST', body: '{}' }); session.set(d); toast('Signed out on your other devices'); } catch (e) { showError(e.message); }
+    try { const d = await api('/signout-all', { method: 'POST', body: JSON.stringify({ keep: alerts.endpoint() }) }); session.set(d); toast('Signed out on your other devices'); } catch (e) { showError(e.message); }
   },
   async saveMe() {
     const me = myPlayer(); if (!me) return;

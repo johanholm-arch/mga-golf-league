@@ -15,6 +15,7 @@ import * as league from './views/league.js';
 import * as account from './views/account.js';
 import * as logins from './views/logins.js';
 import * as install from './install.js';
+import * as alerts from './alerts.js';
 import { appName } from './rules.js';
 
 const I = {
@@ -80,14 +81,14 @@ const ACTIONS = Object.assign({
   more: () => { core.ui.more = !core.ui.more; rerender(true); },
   closeMore: () => { core.ui.more = false; rerender(true); },
   dismissError: () => clearError(),
-  signOut: () => { session.clear(); core.me = null; core.joinCode = ''; go('home', '', { replace: true }); load(true).then(() => rerender(true)); toast('Signed out'); },
+  signOut: () => { alerts.forget(); session.clear(); core.me = null; core.joinCode = ''; go('home', '', { replace: true }); load(true).then(() => rerender(true)); toast('Signed out'); },
   /** − / + next to a number box. */
   bump: d => { const i = $(d.target); if (!i) return; const min = +(i.min || 0), max = +(i.max || 99); i.value = String(Math.max(min, Math.min(max, (Math.round(+i.value) || 0) + (+d.d)))); i.dispatchEvent(new Event('change', { bubbles: true })); },
   /** Segmented choice inside a form: highlight it and remember it in a hidden input. */
   segPick: (d, el) => { el.parentElement.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', String(b === el)); }); const t = $(d.target); if (t) { t.value = d.value; t.dispatchEvent(new Event('change', { bubbles: true })); } },
   retryLoad: () => load(true).then(() => { core.offline = false; clearError(); rerender(true); }).catch(e => showError(e.message)),
-}, ...Object.values(VIEWS).map(v => v.actions || {}), logins.actions, install.actions);
-const CHANGES = Object.assign({}, ...Object.values(VIEWS).map(v => v.changes || {}));
+}, ...Object.values(VIEWS).map(v => v.actions || {}), logins.actions, install.actions, alerts.actions);
+const CHANGES = Object.assign({}, ...Object.values(VIEWS).map(v => v.changes || {}), alerts.changes);
 const INPUTS = Object.assign({}, ...Object.values(VIEWS).map(v => v.inputs || {}));
 
 document.addEventListener('click', e => {
@@ -120,7 +121,9 @@ window.addEventListener('popstate', e => {
 
 // ---------- start ----------
 // An invite link looks like  https://site/#join=CODE&p=PERSON  (p is optional).
+// Tapping a tee time reminder opens  https://site/#home  (This week).
 (function readInvite() {
+  if (location.hash === '#home') { core.tab = 'home'; core.sub = ''; history.replaceState(null, '', location.pathname + location.search); return; }
   const h = new URLSearchParams(location.hash.slice(1)), code = (h.get('join') || '').trim().toUpperCase();
   if (!code) return;
   core.invite = { code, person: h.get('p') || '' };
@@ -137,4 +140,8 @@ load(true).then(() => {
 }).catch(e => { core.loaded = true; core.offline = e.status === 0; rerender(true); if (!core.offline) showError(e.message); });
 window.addEventListener('online', () => { if (core.offline) ACTIONS.retryLoad(); });
 install.startOffline();
+// A reminder tapped while the app is already open: the service worker asks it to show This week.
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'open' && core.loaded && core.tab !== 'home') go('home'); });
+// ...or the phone points the open app at /#home without reloading it.
+window.addEventListener('hashchange', () => { if (location.hash === '#home') { history.replaceState(null, '', location.pathname + location.search); go('home', '', { replace: true }); } });
 startPolling(d => { applyServer(d); rerender(); }, () => core.tab === 'scorecard' ? 5000 : 45000);
