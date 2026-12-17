@@ -3,6 +3,7 @@
 import { core, send, load, go, signedIn, myPlayer, render as rerender } from '../core.js';
 import { api, session, owner, resetEtag } from '../api.js';
 import * as logins from './logins.js';
+import * as install from '../install.js';
 import { draftYear } from '../ops.js';
 import { personOf, roleOf, tname } from '../rules.js';
 import { $, esc, attr, field, avatar, back, title, seg, toast, showError, clearError, confirmDialog } from '../ui.js';
@@ -26,6 +27,7 @@ function forgot(person) {
   if (a && a.person === person) return `<p class="notice" style="margin:12px 0 0;text-align:left">✓ ${esc(a.to)} can see your request on the This week screen and will give you a new PIN. Asked at ${esc(a.at)}.</p>`;
   return `<p class="muted small" style="margin-bottom:0">Forgot your PIN? <button class="btn link" data-act="askPin" data-person="${attr(person)}">Ask for a new PIN</button></p>`;
 }
+const installLink = () => install.installed() ? '' : '<p class="muted small" style="text-align:center"><button class="btn link" data-act="go" data-tab="account" data-sub="install">Put the league on your home screen</button></p>';
 const ownerLink = () => `<p class="muted small" style="text-align:center">Running this website? <button class="btn link" data-act="go" data-tab="account" data-sub="owner">Site owner sign-in</button></p>`;
 
 // ---------- display settings (this device only) ----------
@@ -43,6 +45,7 @@ export function render() {
   if (!core.S) return '<div class="card empty">No league data yet.</div>';
   const sub = core.sub;
   if (sub === 'owner' || sub.startsWith('owner/')) return owner.token ? logins.screen(sub) : logins.ownerSignIn();
+  if (sub === 'install') return install.screen();
   if (signedIn()) return myAccount();
   if (core.ui.claimDone) return claimDoneScreen();
   if (sub.startsWith('pin/')) return pinScreen(sub.slice(4));
@@ -64,7 +67,7 @@ function findName(setupOnly) {
     <div class="list">${ps.map(p => `<button class="li" data-act="go" data-tab="account" data-sub="${hasAccount(p) ? 'pin' : 'claim'}/${attr(personOf(p))}" data-name="${attr(p.name.toLowerCase())}">${avatar(p.name)}<span class="g"><b>${esc(p.name)}</b><small>${esc(teamOf(p))}</small></span>${hasAccount(p) ? '' : '<span class="pill y">First time</span>'}<span class="chev"></span></button>`).join('') || `<p class="muted">${setupOnly ? 'Everyone on the list already has an account. Go back and sign in instead.' : 'Nobody is on the list yet.'}</p>`}</div>
     <p class="muted small hide" id="pfNone">Nobody by that name.</p>
     <p class="muted small">Not on the list? Ask ${esc(commishNames())} to add you.${setupOnly ? ' <button class="btn link" data-act="go" data-tab="account" data-sub="">Already set up? Sign in</button>' : ''}</p></div>`;
-  return h + prefs() + ownerLink();
+  return h + prefs() + installLink() + ownerLink();
 }
 
 function pinScreen(person) {
@@ -115,7 +118,7 @@ function myAccount() {
   if (me) h += `<div class="card" data-form="1"><h2>Your details</h2><div class="form-grid">${field('Name', `<input id="me_name" value="${attr(me.name)}" maxlength="60" autocomplete="name">`)}${field('Phone', `<input id="me_phone" type="tel" value="${attr(me.phone || '')}" maxlength="30" autocomplete="tel">`)}${field('Email', `<input id="me_email" type="email" value="${attr(me.email || '')}" maxlength="120" autocomplete="email">`)}</div>
     <p class="muted small">Your phone and email are only shown to you, your captain and the Commissioner.</p><button class="btn primary block" data-act="saveMe">Save my details</button></div>`;
   if (!given) h += pinCard;
-  h += prefs();
+  h += install.accountCard() + prefs();
   h += `<div class="card"><p class="muted small" style="margin-top:0">You stay signed in on this device for 6 months. Sign out on a shared computer.</p><button class="btn block" data-act="signOut">Sign out</button>
     <p class="muted small">Lost your phone, or signed in on someone else's? This signs you out everywhere except here.</p><button class="btn block" data-act="signOutAll">Sign out on all my other devices</button></div>`;
   return h + ownerLink();

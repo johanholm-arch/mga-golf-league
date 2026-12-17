@@ -21,13 +21,13 @@
 
 * { box-sizing: border-box; }
 html { font-size: var(--base); scroll-padding-top: 80px; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 1rem/1.5 Manrope, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; padding-bottom: env(safe-area-inset-bottom, 0); }
+body { margin: 0; background: var(--bg); color: var(--text); font: 1rem/1.5 Manrope, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0); }
 .skip { position: absolute; left: -999px; top: 8px; background: var(--card); padding: 8px 12px; border-radius: 8px; z-index: 50; }
 .skip:focus { left: 8px; }
 
 header { max-width: 1120px; margin: auto; padding: 18px 20px 6px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .brand { display: flex; align-items: center; gap: 12px; color: var(--accent); min-width: 0; }
-.brand > div { min-width: 0; } .brand svg { flex: none; }
+.brand > div { min-width: 0; } .brand svg, .brand .logo { flex: none; } .brand .logo { border-radius: 10px; }
 #leagueName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brand h1 { margin: 0; font-size: 1.45rem; line-height: 1.15; color: var(--text); letter-spacing: -.01em; }
 .who { display: flex; align-items: center; gap: 10px; font-size: .95rem; margin-left: auto; }
@@ -278,3 +278,15 @@ tr.line td { border-top: 2px dashed var(--accent); padding: 4px 6px; font-size: 
 :root[data-size] .sum { flex-basis: 100%; }
 :root[data-size] .rsvp-row > .g { flex-basis: 100%; }
 :root[data-size] .rsvp-row > .btn-row { flex: 1 1 100% !important; }
+
+/* ---------- home screen app ---------- */
+.install-card { display: flex; gap: 14px; align-items: flex-start; }
+.install-card > img { flex: none; border-radius: 13px; }
+.install-card h2 { margin: 0 0 4px; }
+.install-card p { margin: 0 0 12px; }
+.steps { list-style: none; counter-reset: step; padding: 0; margin: 14px 0 0; }
+.steps li { counter-increment: step; display: grid; grid-template-columns: 40px 1fr; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line); line-height: 1.9; }
+.steps li::before { content: counter(step); width: 36px; height: 36px; border-radius: 50%; background: var(--accent-soft); color: var(--text); font-weight: 800; display: grid; place-items: center; line-height: 1; margin-top: 2px; }
+.key { display: inline-flex; align-items: center; gap: 5px; border: 1.5px solid var(--line); background: var(--card2); border-radius: 8px; padding: 0 8px; font-weight: 700; line-height: 1.6; white-space: nowrap; }
+.key .ico { width: 1.15em; height: 1.15em; color: var(--accent); }
+.steps .mini { vertical-align: middle; border-radius: 6px; }

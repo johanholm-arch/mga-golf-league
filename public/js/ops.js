@@ -2,7 +2,7 @@
 // browser (for instant feedback) and on the server (the copy that counts). The server
 // checks the caller's role with canDo() and the result with validateState().
 import {
-  HOLES, DEF_PAR, DEF_SI, WTYPES, TEAM_FMT, ROLES, MAX_HCP, MIN_PLAYOFF, MAX_PLAYOFF,
+  HOLES, DEF_PAR, DEF_SI, WTYPES, TEAM_FMT, ROLES, MAX_HCP, MIN_PLAYOFF, MAX_PLAYOFF, SHORT_MAX,
   calc, planSchedule, seedOrder, buildGroups, normPO, bracketSlots, playoffSize, isDate, clampHcp, roleOf, personOf, matches,
 } from './rules.js';
 
@@ -227,7 +227,11 @@ const OPS = {
   emptyTrash(st, L, op) { L.year.trash = { weeks: [], teams: [], players: [] }; },
   // ----- course, years, settings -----
   setCourse(st, L, op) { const par = (op.par || []).map(v => Math.max(3, Math.min(6, Math.round(+v) || 4))), hcp = (op.hcp || []).map(v => Math.max(1, Math.min(18, Math.round(+v) || 1))); if (par.length !== HOLES || hcp.length !== HOLES) throw err('The course needs 9 holes'); st.course = { par, hcp }; st.settings.courseSet = true; },
-  setLeagueName(st, L, op) { const n = str(op.name, 60); if (!n) throw err('The league needs a name'); st.settings.leagueName = n; },
+  setLeagueName(st, L, op) {
+    const n = str(op.name, 60); if (!n) throw err('The league needs a name'); st.settings.leagueName = n;
+    // shortName: the name under the app icon on phones. Empty means "work it out from the league name".
+    if ('short' in op) { const s = str(op.short, SHORT_MAX).trim(); if (s) st.settings.shortName = s; else delete st.settings.shortName; }
+  },
   setPlayoffSize(st, L, op) { const n = Math.round(+op.size); if (!(n >= MIN_PLAYOFF && n <= MAX_PLAYOFF)) throw err(`Playoff size must be between ${MIN_PLAYOFF} and ${MAX_PLAYOFF}`); st.settings.playoffSize = n; L.playoffs.links = {}; L.playoffs.overrides = {}; },
   switchYear(st, L, op) { const y = st.years.find(x => x.id === op.yearId); if (!y) throw err('League Year not found'); st.activeYearId = y.id; delete y.draft; },
   /**
@@ -301,6 +305,7 @@ export function validateState(st) {
   try {
     if (!st || typeof st !== 'object') return 'no data';
     if (!st.settings || !isStr(st.settings.leagueName, 60) || !st.settings.leagueName) return 'league name';
+    if ('shortName' in st.settings && (!isStr(st.settings.shortName, SHORT_MAX) || !st.settings.shortName)) return 'home screen name';
     const ps = +st.settings.playoffSize; if (!(ps >= MIN_PLAYOFF && ps <= MAX_PLAYOFF)) return 'playoff size';
     if (!st.course || !Array.isArray(st.course.par) || st.course.par.length !== HOLES || !st.course.par.every(v => Number.isInteger(v) && v >= 3 && v <= 6)) return 'course par';
     if (!Array.isArray(st.course.hcp) || st.course.hcp.length !== HOLES || !st.course.hcp.every(v => Number.isInteger(v) && v >= 1 && v <= 18)) return 'course stroke index';

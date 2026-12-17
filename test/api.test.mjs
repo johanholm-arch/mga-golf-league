@@ -259,3 +259,21 @@ test('sign out on all my devices keeps this one signed in', async () => {
   assert.equal((await get(P)).body.me, null);
   assert.equal((await get(r.body.token)).body.me.name, 'Bob Player');
 });
+
+test('home screen app: the manifest is named after the league and lists the icons', async () => {
+  const { K } = await setup();
+  const m = async () => { const res = await handler(new Request('http://x/api/manifest'), { ip: '1.2.3.4' }); return { type: res.headers.get('content-type'), body: await res.json() }; };
+  let r = await m();
+  assert.equal(r.type, 'application/manifest+json');
+  assert.equal(r.body.name, 'Monday Golf'); assert.equal(r.body.short_name, 'Monday Golf');
+  assert.equal(r.body.display, 'standalone'); assert.equal(r.body.start_url, '/');
+  assert.deepEqual(r.body.icons.map(i => i.purpose), ['any', 'any', 'maskable']);
+  await op(K, { type: 'setLeagueName', name: 'Monday Night Golf League' });
+  assert.equal((await m()).body.short_name, 'Monday Night');
+  await op(K, { type: 'setLeagueName', name: 'Monday Night Golf League', short: 'MNGL' });
+  r = await m(); assert.equal(r.body.name, 'Monday Night Golf League'); assert.equal(r.body.short_name, 'MNGL');
+  await op(K, { type: 'setLeagueName', name: 'Monday Night Golf League', short: '' });
+  assert.equal((await m()).body.short_name, 'Monday Night');
+  reset();   // before the league is set up there is still a manifest
+  assert.equal((await m()).body.name, 'Golf League');
+});

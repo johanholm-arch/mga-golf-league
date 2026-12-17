@@ -13,6 +13,7 @@ Setting it up for a league: see [SETUP-GUIDE.md](SETUP-GUIDE.md).
 | `public/js/rules.js` | The league's rules: handicaps, match scoring, standings, schedule, bracket. Pure functions. |
 | `public/js/ops.js` | Every change as an operation, the permission matrix, validation, migration. Shared by browser and server. |
 | `public/js/api.js`, `core.js`, `app.js`, `ui.js` | Client: server calls, state, navigation, dialogs |
+| `public/js/install.js`, `public/sw.js`, `public/icons/` | Home screen app: install help, offline service worker, icons |
 | `public/js/views/*.js` | One file per section: `home` (This week), `scorecard` (Scores), `standings`, `schedule`, `handicaps`, `playoffs`, `outing`, `stats`, `roster` (Players and teams, also used inside League setup), `league` (League setup: checklist, new-year steps, invites, schedule maker, tools), `logins` (Sign-ins and PINs, used in League setup and in site owner mode), `account` (sign in, My account, site owner sign-in) |
 | `netlify/functions/api.mjs` | The server: sign-in, applying operations with conditional writes, revision history, backup |
 | `test/` | Node test suite, including the server function against an in-memory blob store |
@@ -44,6 +45,15 @@ A new League Year starts as a private draft (`draft: true` on the year) that onl
 - **Forgot your PIN?** (`POST /api/pinrequest`) records a request the Commissioner sees in Needs you and the manager.
 - **Site owner** (`POST /api/owner`): signs in with `OWNER_CODE` (or `SETUP_CODE` if unset, at least 10 characters) for a 12-hour token kept in `sessionStorage` and sent as `X-Owner-Token`. The owner can do everything above for anyone, and change roles. Changing the code ends owner sign-ins.
 - Every sign-in event goes to the `authlog` blob (last 300), shown as Recent activity.
+
+## Home screen app
+
+The site is an installable web app (no app store):
+
+- `GET /api/manifest` builds the web app manifest from the league's settings: `name` is the league name, `short_name` is `settings.shortName` (set in League and course, at most 12 characters) or whole words of the league name that fit (`appName()` in `rules.js`).
+- Icons live in `public/icons/`: 192 and 512 PNGs, a 512 maskable icon, a 180 Apple touch icon, and SVG and 32 PNG favicons. The page sets `apple-mobile-web-app-title` and `theme-color` as it renders.
+- `public/sw.js` is network first for the app's own files and never touches `/api/`. When online, every file comes fresh, so updates reach everyone straight away. The last copy of each file is kept only so the app opens offline and shows "You're offline". Netlify serves it with `Cache-Control: no-cache` (`netlify.toml`).
+- `public/js/install.js` detects iPhone, Android or a computer, uses the browser's `beforeinstallprompt` where there is one, and shows the steps otherwise. It covers the card on This week, the card in My account, and the steps screen (`account` / `install`).
 
 ## How saving works
 

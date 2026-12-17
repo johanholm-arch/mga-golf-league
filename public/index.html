@@ -5,6 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>League</title>
+<!-- Home screen app: icon, name and colours (the name comes from the league, see /api/manifest) -->
+<link rel="manifest" href="/api/manifest">
+<meta name="theme-color" content="#F4F6F2">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="League">
 <link rel="stylesheet" href="css/app.css">
 <script>
 // Apply the saved theme and text size before the page paints, so nothing flashes.
@@ -15,7 +25,7 @@
 <a class="skip" href="#app">Skip to content</a>
 <header id="hdr">
   <div class="brand">
-    <svg width="34" height="34" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="14" cy="14" r="12"/><circle cx="10" cy="11" r="1.2" fill="currentColor"/><circle cx="16" cy="10" r="1.2" fill="currentColor"/><circle cx="13" cy="16" r="1.2" fill="currentColor"/><circle cx="18" cy="16" r="1.2" fill="currentColor"/></svg>
+    <img src="/icons/icon.svg" width="38" height="38" alt="" class="logo">
     <div><h1 id="leagueName">League</h1><div id="yearLine" class="muted"></div></div>
   </div>
   <div id="who" class="who"></div>

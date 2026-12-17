@@ -6,6 +6,7 @@ import { HOLES, TEAM_FMT, thisWeek, sortedWeeks, matches, pairsOf, tname, pname,
 import { esc, attr, pts, sg, fmtShort, ordinal, plural, title, toast } from '../ui.js';
 import { rsvpButtons } from './outing.js';
 import { todoCount } from './league.js';
+import { homeCard } from '../install.js';
 
 export function render() {
   const L = core.L, w = thisWeek(L), me = myPlayer(), W = sortedWeeks(L);
@@ -13,7 +14,7 @@ export function render() {
   if (!w) {
     h += title('This week') + pinNotice();
     h += `<div class="card empty">No league nights on the schedule yet.${isCommish() ? '<br><button class="btn primary" data-act="go" data-tab="league" data-sub="schedule">Make the schedule</button>' : ''}</div>`;
-    return h + needsYou(null);
+    return h + homeCard() + needsYou(null);
   }
   const past = w.date < localToday();
   h += title(past && w === W[W.length - 1] ? 'Last league night' : 'This week', `${esc(fmtShort(w.date))} · Week ${W.indexOf(w) + 1} of ${W.length}${w.type !== 'Regular' ? ' · ' + esc(w.type) : ''}`);
@@ -22,10 +23,12 @@ export function render() {
     const m = matches(w).find(x => x.a === me.team || x.b === me.team);
     if (m) h += myMatch(w, m);
     else h += `<div class="card"><h2>Your match</h2><p class="lead">${w.bye && w.bye === me.team ? `${esc(tname(L, me.team))} have a bye this week.` : me.team ? `${esc(tname(L, me.team))} are not playing this week.` : 'You are not on a team yet. Ask the Commissioner to put you on one.'}</p></div>`;
+    h += homeCard();
     h += aboutMe(me);
     h += outingCard(me);
   } else {
     h += `<div class="card hi"><h2>See your match and enter scores</h2><p class="muted">Anyone can look around. Sign in to see your own match, enter scores and answer the year-end outing.</p><button class="btn primary big block" data-act="tab" data-tab="account">Sign in</button></div>`;
+    h += homeCard();
   }
   h += allMatches(w, me);
   return h + needsYou(w);
