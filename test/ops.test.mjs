@@ -274,3 +274,17 @@ test('the schedule can go round two or three times', () => {
   assert.equal(r.weeks, 2);   // 2 teams: one week each time through
   assert.deepEqual(view(st).weeks.map(w => w.date).sort(), ['2027-05-03', '2027-05-10']);
 });
+
+test('home screen name: Commissioner only, at most 12 letters, empty clears it', () => {
+  const st = league(), V = view(st), c = V.players.find(x => x.id === 'c'), p = V.players.find(x => x.id === 'p');
+  assert.ok(canDo({ type: 'setLeagueName', name: 'X', short: 'Y' }, p, st));
+  applyOp(st, { type: 'setLeagueName', name: 'Monday Night Golf League', short: 'Monday Golf League Long' });
+  assert.equal(st.settings.shortName, 'Monday Golf');
+  assert.equal(canDo({ type: 'setLeagueName', name: 'X' }, c, st), null);
+  applyOp(st, { type: 'setLeagueName', name: 'Monday Night Golf League', short: ' MNGL ' });
+  assert.equal(st.settings.shortName, 'MNGL'); assert.equal(validateState(st), null);
+  applyOp(st, { type: 'setLeagueName', name: 'Monday Night Golf League', short: '' });
+  assert.ok(!('shortName' in st.settings));
+  applyOp(st, { type: 'setLeagueName', name: 'Renamed' });   // no short given: left alone
+  st.settings.shortName = 'x'.repeat(13); assert.equal(validateState(st), 'home screen name');
+});

@@ -64,7 +64,7 @@ Don't reuse the examples. Make up your own.
 2. Enter the league's name, your name, your team's name, the League Year (e.g. `2027`), a PIN (4 to 6 numbers) and your `SETUP_CODE`.
 3. Click **Create the league**. You're now signed in as League Commissioner and land on **League setup**.
 4. **League setup** is a checklist with seven steps. A green tick means a step is done; the number on the League setup button counts the steps not started yet. Work down the list:
-   1. **League and course**: the league name, and the par and stroke index (SI) for each of the 9 holes from your course's scorecard. Click **These are right: save** even if the numbers already match.
+   1. **League and course**: the league name, the **Name under the app icon** (optional, see [The app on phones](#the-app-on-phones)), and the par and stroke index (SI) for each of the 9 holes from your course's scorecard. Click **These are right: save** even if the numbers already match.
    2. **Who's returning**: not needed in your first year.
    3. **Teams and captains**: add each team, then open it and pick its **Captain**.
    4. **Players**: add players one at a time (**+ Add a player**), or many at once with **Add several at once**: paste lines like `Walt Owens, Fore Play, 9, 555-0190` (name, team, starting handicap, phone, email) or upload a spreadsheet saved as CSV (**Download a template** shows the layout). Click **Check the list**; team names that don't quite match are flagged with a suggested fix. Then click **Add**.
@@ -85,8 +85,36 @@ Open **League setup → Invites**.
 1. The big **join code** is what people type once, when they set up their account. You can change it under **Change the join code**; people who already have an account are not affected.
 2. **Share the link** sends the website link from your phone; **Copy a message** copies a ready-made message to paste into an email or text to the whole league.
 3. **Not signed up yet** lists everyone without an account. Each person has their own link (**Copy link**, or **Text** / **Email** when you have their number or address). Their link fills in their name and the join code, so all they do is choose a PIN.
-4. **Print slips** prints a sign-up slip for each person not signed up yet, to hand out on the first night.
+4. **Print slips** prints a sign-up slip for each person not signed up yet, to hand out on the first night. The slips and the ready-made message also tell people how to put the league on their home screen.
 5. Anyone can **view** the league without signing in. To sign in, people tap **Sign in**, find their name and type their PIN. People signing in for the first time see **First time** next to their name and are taken to **Set up your account**. Phones stay signed in for 6 months.
+
+---
+
+## The app on phones
+
+There's nothing to download from the App Store or Google Play. Anyone can put the league on their phone's home screen, with its own icon (a flag and a golf ball), and it then opens full screen like any other app.
+
+**Where people find it**
+
+- **This week** shows a **Put the league on your home screen** card on phones. **Show me how** opens the steps; **Not now** hides the card on that phone.
+- **My account → Home screen app** is always there, so "Not now" is never final. People who aren't signed in find **Put the league on your home screen** at the bottom of the Sign in screen.
+- On Android phones (and on computers with Chrome or Edge) the card says **Add it now**: the phone then asks to confirm, and the person taps **Install**.
+
+**The steps**, also shown in the app with pictures (**Steps for**: iPhone or iPad, Android, Computer):
+
+| iPhone or iPad | Android |
+|---|---|
+| 1. Tap **Share** (a square with an arrow). In Safari it's at the bottom; if you don't see it, tap **•••** first. In Chrome it's at the top right. | 1. Tap the **⋮** menu at the top right of Chrome (Samsung Internet: **≡** at the bottom right). |
+| 2. Scroll down and tap **Add to Home Screen**. | 2. Tap **Add to Home screen** or **Install app**. |
+| 3. Leave **Open as Web App** on, then tap **Add**. | 3. Tap **Install** (or **Add**). |
+| 4. Open the league from the new icon, and **sign in once more** (iPhones keep the home screen app's sign-in separate from Safari's). | 4. Open the league from the new icon. |
+
+**Good to know**
+
+- It's the same league as the website, with the same scores and sign-in. Updates reach everyone by themselves; nobody updates anything.
+- **Name under the app icon:** by default it's the league name, cut to whole words that fit in 12 letters (for example "Monday Night Golf League" becomes "Monday Night"). To choose your own, open **League setup → League and course** and fill in **Name under the app icon**. It applies to icons added after you change it.
+- It needs an internet connection. Without one it opens and says **You're offline** with a **Try again** button, rather than showing old scores. It reloads by itself when the connection is back.
+- To remove it, press and hold the icon and choose **Remove** or **Uninstall**. The person's account isn't affected.
 
 ---
 
@@ -200,7 +228,7 @@ When you get a new version of the app:
 
 1. In GitHub, open your `mga-league` repository.
 2. Click **Add file → Upload files**, drag in the new `public` and `netlify` folders (and `package.json` and `package-lock.json` if they came with the update), and click **Commit changes**.
-3. Netlify notices automatically and updates the site in about a minute. **Your league data is not affected.**
+3. Netlify notices automatically and updates the site in about a minute. **Your league data is not affected.** People using the app from their home screen get the new version the next time they open it.
 
 ---
 

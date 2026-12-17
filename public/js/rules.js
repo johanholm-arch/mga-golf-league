@@ -14,6 +14,16 @@ export const MAX_HCP = 18;
 export const sum = a => a.reduce((x, y) => x + y, 0);
 export const roleOf = p => (p && p.role) || 'player';
 export const personOf = p => p.person || p.id;
+export const SHORT_MAX = 12;   // longer names get cut off under a phone's home screen icon
+/** The name under the app icon: the Commissioner's choice, else the league name (whole words, up to 12 letters). */
+export function appName(settings) {
+  const s = settings || {}, n = String(s.leagueName || 'League').trim();
+  if (s.shortName) return s.shortName;
+  if (n.length <= SHORT_MAX) return n;
+  let out = '';
+  for (const w of n.split(/\s+/)) { if ((out ? out.length + 1 : 0) + w.length > SHORT_MAX) break; out = out ? out + ' ' + w : w; }
+  return out || n.slice(0, SHORT_MAX);
+}
 export const matches = w => w.matchups || [];
 export const pairsOf = (w, mid) => (w.pairs || []).filter(p => p.m === mid);
 export const isHole = v => v !== '' && v != null && !isNaN(v) && +v >= 1 && +v <= 15;

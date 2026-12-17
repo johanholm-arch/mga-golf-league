@@ -5,7 +5,7 @@
 import { getStore } from '@netlify/blobs';
 import crypto from 'node:crypto';
 import { applyOp, canDo, validateState, migrate, pruneTrash, emptyYear, emptyState, view, draftYear, tooBig } from '../../public/js/ops.js';
-import { roleOf, personOf, ROLES } from '../../public/js/rules.js';
+import { roleOf, personOf, ROLES, appName } from '../../public/js/rules.js';
 
 const TOKEN_DAYS = 180;
 const MAX_FAILS = 5, LOCK_MINUTES = 15;
@@ -155,6 +155,18 @@ async function serverOp(s, league, op) {
   return { status: 409, error: 'The league is very busy right now. Please try again.' };
 }
 
+function manifest(set) {
+  return {
+    id: '/', name: set.leagueName, short_name: appName(set), description: `Scores, standings and the schedule for ${set.leagueName}`,
+    start_url: '/', scope: '/', display: 'standalone', background_color: '#F4F6F2', theme_color: '#F4F6F2', lang: 'en', dir: 'ltr', categories: ['sports'],
+    icons: [
+      { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
+  };
+}
+
 export default async (req, context) => {
   const route = new URL(req.url).pathname.replace(/^\/api\/?/, '').replace(/\/$/, '');
   const ip = (context && context.ip) || req.headers.get('x-nf-client-connection-ip') || '';
@@ -165,6 +177,11 @@ export default async (req, context) => {
       const len = +(req.headers.get('content-length') || 0); if (len > MAX_BODY) return fail(413, 'That request is too large');
       const text = await req.text(); if (text.length > MAX_BODY) return fail(413, 'That request is too large');
       try { body = text ? JSON.parse(text) : {}; } catch { return fail(400, 'Bad request'); }
+    }
+    // The web app manifest: what a phone needs to put the league on its home screen, named after the league.
+    if (route === 'manifest' && req.method === 'GET') {
+      const st = (await loadLeague(s)).state, set = (st && st.settings) || { leagueName: 'Golf League' };
+      return new Response(JSON.stringify(manifest(set)), { status: 200, headers: { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-cache' } });
     }
     const [league, meta, creds] = await Promise.all([loadLeague(s), loadMeta(s), loadCreds(s)]);
     const who = readToken(req, creds), caller = who && findPerson(league.state, who);

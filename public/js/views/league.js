@@ -5,7 +5,7 @@
 import { core, send, isCommish, work, go, render as rerender } from '../core.js';
 import { api } from '../api.js';
 import { draftYear, activeYear, view } from '../ops.js';
-import { WTYPES, MIN_PLAYOFF, MAX_PLAYOFF, sum, sortedWeeks, localToday, isDate, tname, teamPlayers, roleOf, personOf, planSchedule, playoffSize, calc, teeMinutes } from '../rules.js';
+import { WTYPES, MIN_PLAYOFF, MAX_PLAYOFF, SHORT_MAX, appName, sum, sortedWeeks, localToday, isDate, tname, teamPlayers, roleOf, personOf, planSchedule, playoffSize, calc, teeMinutes } from '../rules.js';
 import { $, esc, attr, field, options, plural, fmtDate, fmtShort, title, back, seg, stepper, confirmDialog, toast, showError, download, copyText, openPrint } from '../ui.js';
 import * as roster from './roster.js';
 import * as logins from './logins.js';
@@ -109,7 +109,8 @@ const checklistFallback = () => { const x = roster.ctx(); return checklist(x); }
 function courseScreen() {
   const S = core.S, c = S.course, dup = c.hcp.some((v, i) => c.hcp.indexOf(v) !== i);
   let h = back('League setup', 'league', '', 'top') + title('League and course');
-  h += `<div class="card" data-form="1">${field('League name', `<input id="lg_name" value="${attr(S.settings.leagueName)}" maxlength="60" class="w">`)}
+  h += `<div class="card" data-form="1"><div class="form-grid">${field('League name', `<input id="lg_name" value="${attr(S.settings.leagueName)}" maxlength="60" class="w">`)}
+    ${field('Name under the app icon', `<input id="lg_short" value="${attr(S.settings.shortName || '')}" maxlength="${SHORT_MAX}" placeholder="${attr(appName({ leagueName: S.settings.leagueName }))}" class="w">`, `Shown under the icon when people put the league on their home screen. Up to ${SHORT_MAX} letters. Leave it empty to use "${appName({ leagueName: S.settings.leagueName })}".`)}</div>
     <h2 style="margin-top:18px">Home course</h2><p class="muted small" style="margin-top:0">Copy these from your course's scorecard. Stroke index (SI) 1 is the hardest hole; handicap strokes go to the hardest holes first.</p>
     <div class="tiles">${c.par.map((p, i) => `<div class="tile"><b>Hole ${i + 1}</b><label>Par <input class="sc" id="par_${i}" type="text" inputmode="numeric" maxlength="1" value="${p}" data-input="courseCheck" aria-label="Par, hole ${i + 1}"></label><label>SI <input class="sc" id="si_${i}" type="text" inputmode="numeric" maxlength="2" value="${c.hcp[i]}" data-input="courseCheck" aria-label="Stroke index, hole ${i + 1}"></label></div>`).join('')}</div>
     <p class="small" style="margin:10px 0 0">Total par: <b id="parTotal">${sum(c.par)}</b></p>
@@ -151,7 +152,7 @@ function invitesScreen(x) {
   }).join('')}</ul></div>`;
   return h;
 }
-const message = p => `${core.S.settings.leagueName} is online. Open this link on your phone${p ? '' : ', find your name'} and choose a 4 to 6 digit PIN: ${roster.inviteLink(p)}${p ? '' : `  (join code ${core.joinCode})`}`;
+const message = p => `${core.S.settings.leagueName} is online. Open this link on your phone${p ? '' : ', find your name'} and choose a 4 to 6 digit PIN: ${roster.inviteLink(p)}${p ? '' : `  (join code ${core.joinCode})`} Tip: then put it on your home screen so it opens like an app (iPhone: Share, then Add to Home Screen. Android: the ⋮ menu, then Add to Home screen).`;
 
 // ---------- schedule maker ----------
 function scheduleScreen(x) {
@@ -292,7 +293,8 @@ export const actions = {
     const bad = [...c.par.map((v, i) => [v, i, 3, 6, 'Par']), ...c.hcp.map((v, i) => [v, i, 1, 18, 'Stroke index'])].find(([v, , lo, hi]) => !/^\d+$/.test(String(v).trim()) || +v < lo || +v > hi);
     if (bad) return showError(`${bad[4]} for hole ${bad[1] + 1} should be a number from ${bad[2]} to ${bad[3]}.`);
     core.formOpen = false;
-    if (name !== S.settings.leagueName && !await send({ type: 'setLeagueName', name })) return;
+    const short = $('lg_short').value.trim();
+    if ((name !== S.settings.leagueName || short !== (S.settings.shortName || '')) && !await send({ type: 'setLeagueName', name, short })) return;
     const changed = c.par.some((v, i) => +v !== S.course.par[i]) || c.hcp.some((v, i) => +v !== S.course.hcp[i]);
     if ((changed || !S.settings.courseSet) && !await send({ type: 'setCourse', par: c.par, hcp: c.hcp })) return;
     toast('League and course saved'); go('league', '', { replace: true });
@@ -315,7 +317,7 @@ export const actions = {
   async copyMessage() { if (await copyText(message(null))) toast('Message copied. Paste it into a text or email to the league.'); else showError('Could not copy the message.'); },
   printSlips() {
     const x = work(), L = x.L, S = core.S, not = L.players.filter(p => !signedUp(p)).sort((a, b) => tname(L, a.team).localeCompare(tname(L, b.team)) || a.name.localeCompare(b.name));
-    const slip = p => `<div class="slip"><h2>${esc(S.settings.leagueName)} is online</h2><p>Hi ${esc(p.name.split(/\s+/)[0])}, scores, standings and the schedule are now on the website. Set up your account once:</p><ol><li>Open <b>${esc(site().replace(/^https?:\/\//, ''))}</b></li><li>Tap <b>Sign in</b>, then <b>Set up my account</b></li><li>Find your name: <b>${esc(p.name)}</b></li><li>Join code: <b class="code">${esc(core.joinCode)}</b></li><li>Choose a 4 to 6 digit PIN you'll remember</li></ol><p class="t">${esc(tname(L, p.team))}</p></div>`;
+    const slip = p => `<div class="slip"><h2>${esc(S.settings.leagueName)} is online</h2><p>Hi ${esc(p.name.split(/\s+/)[0])}, scores, standings and the schedule are now on the website. Set up your account once:</p><ol><li>Open <b>${esc(site().replace(/^https?:\/\//, ''))}</b></li><li>Tap <b>Sign in</b>, then <b>Set up my account</b></li><li>Find your name: <b>${esc(p.name)}</b></li><li>Join code: <b class="code">${esc(core.joinCode)}</b></li><li>Choose a 4 to 6 digit PIN you'll remember</li><li>Put it on your home screen. iPhone: <b>Share</b>, then <b>Add to Home Screen</b>. Android: <b>⋮</b>, then <b>Add to Home screen</b></li></ol><p class="t">${esc(tname(L, p.team))}</p></div>`;
     openPrint(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Sign-up slips</title><style>body{font:15px/1.45 Georgia,serif;color:#000;margin:20px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:0}.slip{border:1.5px dashed #666;padding:14px 18px;break-inside:avoid}h2{font-size:18px;margin:0 0 6px}ol{padding-left:20px;margin:6px 0}li{margin:3px 0}.code{font-size:20px;letter-spacing:.1em}.t{color:#555;font-size:13px;margin:6px 0 0}@media print{body{margin:0}}</style></head><body><div class="grid">${not.map(slip).join('')}</div><script>window.onload=()=>setTimeout(()=>window.print(),200)<\/script></body></html>`);
   },
   async saveJoinCode() { try { const d = await api('/joincode', { method: 'POST', body: JSON.stringify({ code: $('lg_code').value }) }); core.joinCode = d.joinCode; rerender(true); toast('Join code saved'); } catch (e) { showError(e.message); } },

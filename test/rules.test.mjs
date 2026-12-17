@@ -1,7 +1,7 @@
 // The league's scoring rules. A change that shifts a handicap or a match point by accident fails here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { H, Hp, holeStrokes, siRanks, calc, pairCalc, scrambleCalc, matchPoints, standings, roundRobin, bracketSlots, computeBracket, buildGroups, addDays, localToday, teeMinutes, liveMatch, suggestPairs, planSchedule, thisWeek } from '../public/js/rules.js';
+import { appName, H, Hp, holeStrokes, siRanks, calc, pairCalc, scrambleCalc, matchPoints, standings, roundRobin, bracketSlots, computeBracket, buildGroups, addDays, localToday, teeMinutes, liveMatch, suggestPairs, planSchedule, thisWeek } from '../public/js/rules.js';
 import { emptyState, emptyYear, view, setUid } from '../public/js/ops.js';
 
 let n = 0; setUid(() => 'id' + (++n));
@@ -192,4 +192,12 @@ test('this week: a night in the last 6 days, else the next one, else the last', 
   assert.equal(thisWeek(L, '2026-06-01').id, 'a'); assert.equal(thisWeek(L, '2026-06-07').id, 'a');
   assert.equal(thisWeek(L, '2026-05-20').id, 'a'); assert.equal(thisWeek(L, '2026-06-09').id, 'b'); assert.equal(thisWeek(L, '2026-12-04').id, 'b');
   assert.equal(thisWeek({ weeks: [] }), null);
+});
+
+test('the name under the app icon: chosen, or whole words of the league name up to 12 letters', () => {
+  assert.equal(appName({ leagueName: 'MGA' }), 'MGA');
+  assert.equal(appName({ leagueName: 'Monday Night Golf League' }), 'Monday Night');
+  assert.equal(appName({ leagueName: 'MGA Golf League' }), 'MGA Golf');
+  assert.equal(appName({ leagueName: 'Supercalifragilistic League' }), 'Supercalifra');
+  assert.equal(appName({ leagueName: 'Monday Night Golf League', shortName: 'MNGL' }), 'MNGL');
 });

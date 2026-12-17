@@ -14,6 +14,8 @@ import * as roster from './views/roster.js';
 import * as league from './views/league.js';
 import * as account from './views/account.js';
 import * as logins from './views/logins.js';
+import * as install from './install.js';
+import { appName } from './rules.js';
 
 const I = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
@@ -34,6 +36,9 @@ const visibleTabs = () => TABS.filter(([id]) => id !== 'league' || isCommish()).
 function renderAll() {
   const S = core.S, L = core.L;
   document.title = S ? S.settings.leagueName : 'League';
+  // Home screen app: the name under the icon on iPhones, and the colour of the phone's top bar.
+  const at = document.querySelector('meta[name="apple-mobile-web-app-title"]'); if (at && S) at.content = appName(S.settings);
+  const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#F4F6F2';
   $('leagueName').textContent = S ? S.settings.leagueName : 'League';
   $('yearLine').textContent = S ? `League Year ${L.year.label}` : '';
   $('who').innerHTML = core.me
@@ -50,7 +55,7 @@ function renderAll() {
   let html = '';
   if (!core.loaded) html = '<div class="card empty">Loading the league…</div>';
   else if (core.needsSetup) html = account.render();
-  else if (!S) html = '<div class="card empty">No league data yet.</div>';
+  else if (!S) html = core.offline ? `<div class="card empty"><h2>You're offline</h2><p>The league needs an internet connection. Check your Wi-Fi or mobile data, then try again.</p><button class="btn primary big" data-act="retryLoad">Try again</button></div>` : '<div class="card empty">No league data yet.</div>';
   else html = VIEWS[core.tab].render();
   if (core.ui.more && narrow()) html += `<div class="scrim" data-act="closeMore"></div><div class="sheet" role="dialog" aria-label="More sections">${tabs.filter(([id]) => !PRIMARY.includes(id)).map(([id, label]) => `<button data-act="tab" data-tab="${id}" class="${id === core.tab ? 'on' : ''}"><span>${esc(label)}</span>${id === 'league' && todo ? `<span class="badge">${todo} to do</span>` : ''}</button>`).join('')}</div>`;
   $('view').innerHTML = html;
@@ -80,7 +85,8 @@ const ACTIONS = Object.assign({
   bump: d => { const i = $(d.target); if (!i) return; const min = +(i.min || 0), max = +(i.max || 99); i.value = String(Math.max(min, Math.min(max, (Math.round(+i.value) || 0) + (+d.d)))); i.dispatchEvent(new Event('change', { bubbles: true })); },
   /** Segmented choice inside a form: highlight it and remember it in a hidden input. */
   segPick: (d, el) => { el.parentElement.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', String(b === el)); }); const t = $(d.target); if (t) { t.value = d.value; t.dispatchEvent(new Event('change', { bubbles: true })); } },
-}, ...Object.values(VIEWS).map(v => v.actions || {}), logins.actions);
+  retryLoad: () => load(true).then(() => { core.offline = false; clearError(); rerender(true); }).catch(e => showError(e.message)),
+}, ...Object.values(VIEWS).map(v => v.actions || {}), logins.actions, install.actions);
 const CHANGES = Object.assign({}, ...Object.values(VIEWS).map(v => v.changes || {}));
 const INPUTS = Object.assign({}, ...Object.values(VIEWS).map(v => v.inputs || {}));
 
@@ -128,5 +134,7 @@ load(true).then(() => {
   if (core.needsSetup) { core.tab = 'account'; core.sub = ''; }
   else if (core.invite && signedIn()) { toast(`You are already signed in as ${core.me.name}. Sign out first to use that invite link.`); core.invite = null; core.tab = 'home'; core.sub = ''; }
   rerender(true);
-}).catch(e => { core.loaded = true; rerender(true); showError(e.message); });
+}).catch(e => { core.loaded = true; core.offline = e.status === 0; rerender(true); if (!core.offline) showError(e.message); });
+window.addEventListener('online', () => { if (core.offline) ACTIONS.retryLoad(); });
+install.startOffline();
 startPolling(d => { applyServer(d); rerender(); }, () => core.tab === 'scorecard' ? 5000 : 45000);
