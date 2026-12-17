@@ -1,10 +1,14 @@
 // End-to-end: the real server function against the in-memory blob store (see loader.mjs).
 import { test, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { reset } from './mock-blobs.mjs';
+import http from 'node:http';
+import { reset, getStore } from './mock-blobs.mjs';
+import { decrypt, browserKeys } from './push-helpers.mjs';
+import { runReminders, wallToUtc } from '../netlify/lib/push.mjs';
 
 process.env.SESSION_SECRET = 'test-secret-that-is-long-enough';
 process.env.SETUP_CODE = 'Setup123';
+process.env.PUSH_ALLOW_LOCAL = '1';   // the pretend push service below runs on this computer
 const { default: handler } = await import('../netlify/functions/api.mjs');
 
 const call = async (method, route, body, token, headers = {}) => {
@@ -276,4 +280,82 @@ test('home screen app: the manifest is named after the league and lists the icon
   assert.equal((await m()).body.short_name, 'Monday Night');
   reset();   // before the league is set up there is still a manifest
   assert.equal((await m()).body.name, 'Golf League');
+});
+
+/** A pretend push service (like Google's or Apple's): records what it receives; answers 201 unless told otherwise. */
+function pushService() {
+  const got = [], status = {};
+  const srv = http.createServer(async (req, res) => { const b = []; for await (const c of req) b.push(c); got.push({ path: req.url, headers: req.headers, body: Buffer.concat(b) }); res.writeHead(status[req.url] || 201); res.end(); });
+  return new Promise(r => srv.listen(0, '127.0.0.1', () => r({ got, status, url: p => `http://127.0.0.1:${srv.address().port}${p}`, close: () => srv.close() })));
+}
+
+test('tee time reminders: turn on, test message, change notices, the scheduled reminder, cleanup', async () => {
+  const { K, P, C, A, B, bob } = await setup();
+  const ps = await pushService();
+  const read = (path, phone) => JSON.parse(decrypt(ps.got.find(g => g.path === path).body, phone.ua, phone.auth));
+  try {
+    const key = (await call('GET', 'pushkey')).body.publicKey;
+    assert.equal(Buffer.from(key, 'base64url').length, 65);
+    assert.equal((await call('GET', 'pushkey')).body.publicKey, key, 'the league keeps one key');
+    const bobPhone = browserKeys(), calPhone = browserKeys(), jimPhone = browserKeys();
+    const subB = { endpoint: ps.url('/bob'), keys: bobPhone.keys };
+    assert.equal((await call('POST', 'push', { subscription: subB })).status, 401);
+    assert.equal((await call('POST', 'push', { subscription: { ...subB, endpoint: 'https://evil.example/x' } }, P)).status, 400);
+    assert.deepEqual((await call('POST', 'push', { subscription: subB, lead: 60, tz: 'America/New_York' }, P)).body, { on: true, lead: 60, changes: true });
+    assert.deepEqual((await call('POST', 'push/status', { endpoint: subB.endpoint }, P)).body, { on: true, lead: 60, changes: true });
+    assert.deepEqual((await call('POST', 'push/status', { endpoint: subB.endpoint }, C)).body, { on: false }, 'not Cal\'s phone');
+
+    let r = await call('POST', 'push/test', { endpoint: subB.endpoint }, P);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const t = ps.got.at(-1);
+    assert.match(t.headers.authorization, /^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]+$/);
+    assert.equal(t.headers['content-encoding'], 'aes128gcm');
+    assert.equal(read('/bob', bobPhone).title, 'Reminders are on');
+
+    await call('POST', 'push', { subscription: { endpoint: ps.url('/cal'), keys: calPhone.keys } }, C);
+    await call('POST', 'push', { subscription: { endpoint: ps.url('/jim'), keys: jimPhone.keys } }, K);
+    // A league night in 3 days: Eagles (Jim, Bob) vs Hackers (Cal)
+    const date = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
+    const wk = (await op(K, { type: 'addWeek', date })).body.result.weekId;
+    const mid = (await op(K, { type: 'addMatchup', weekId: wk, a: A, b: B, tee: '4:12 PM' })).body.result.matchupId;
+    assert.equal(ps.got.length, 1, 'a new match is not a change');
+    ps.got.length = 0;
+    assert.equal((await op(K, { type: 'setMatchupTee', weekId: wk, matchupId: mid, tee: '4:30 PM' })).status, 200);
+    assert.deepEqual(ps.got.map(g => g.path).sort(), ['/bob', '/cal'], 'both teams hear about it, not the Commissioner who changed it');
+    const ch = read('/bob', bobPhone);
+    assert.equal(ch.title, 'Tee time changed'); assert.match(ch.body, /^Eagles vs Hackers: \w{3}, \w{3} \d+ at 4:30 PM\.$/);
+    // Bob says no to change messages: only Cal hears about the next one (and Bob keeps his reminder)
+    await call('POST', 'push', { subscription: subB, lead: 60, changes: false, tz: 'America/New_York' }, P);
+    ps.got.length = 0;
+    await op(K, { type: 'setMatchupTee', weekId: wk, matchupId: mid, tee: '4:20 PM' });
+    assert.deepEqual(ps.got.map(g => g.path), ['/cal'], 'no change message for someone who turned them off');
+    await op(K, { type: 'setMatchupTee', weekId: wk, matchupId: mid, tee: '4:30 PM' });
+
+    // The scheduled run, 59 minutes before the tee time in New York: Bob (1 hour), Cal and Jim (2 hours)
+    ps.got.length = 0;
+    const s = getStore({ name: 'mga' }), when = wallToUtc(date, 16 * 60 + 30, 'America/New_York') - 59 * 6e4;
+    assert.equal((await runReminders(s, when)).sent, 3);
+    assert.equal(read('/bob', bobPhone).title, 'Tee time 4:30 PM');
+    assert.match(read('/cal', calPhone).body, /^Hackers vs Eagles today/);
+    assert.equal((await runReminders(s, when + 10 * 6e4)).sent, 0, 'each reminder once');
+
+    // A phone the push service says is gone is forgotten
+    ps.status['/cal'] = 410;
+    assert.equal((await call('POST', 'push/test', { endpoint: ps.url('/cal') }, C)).status, 410);
+    assert.deepEqual((await call('POST', 'push/status', { endpoint: ps.url('/cal') }, C)).body, { on: false });
+
+    // The Commissioner sees who has reminders; signing someone out everywhere stops theirs
+    assert.equal((await logins(K)).body.people.find(p => p.person === bob.person).alerts, 1);
+    await manage(K, { action: 'signout', person: bob.person });
+    assert.equal((await logins(K)).body.people.find(p => p.person === bob.person).alerts, 0);
+
+    // "Sign out on all my other devices" keeps reminders on this phone only
+    const jim2 = { endpoint: ps.url('/jim2'), keys: browserKeys().keys };
+    await call('POST', 'push', { subscription: jim2 }, K);
+    const K2 = (await call('POST', 'signout-all', { keep: jim2.endpoint }, K)).body.token;
+    assert.deepEqual((await call('POST', 'push/status', { endpoint: jim2.endpoint }, K2)).body.on, true);
+    assert.deepEqual((await call('POST', 'push/status', { endpoint: ps.url('/jim') }, K2)).body, { on: false });
+    await call('POST', 'push/off', { endpoint: jim2.endpoint });
+    assert.deepEqual((await call('POST', 'push/status', { endpoint: jim2.endpoint }, K2)).body, { on: false });
+  } finally { ps.close(); }
 });

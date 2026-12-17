@@ -13,9 +13,11 @@ Setting it up for a league: see [SETUP-GUIDE.md](SETUP-GUIDE.md).
 | `public/js/rules.js` | The league's rules: handicaps, match scoring, standings, schedule, bracket. Pure functions. |
 | `public/js/ops.js` | Every change as an operation, the permission matrix, validation, migration. Shared by browser and server. |
 | `public/js/api.js`, `core.js`, `app.js`, `ui.js` | Client: server calls, state, navigation, dialogs |
-| `public/js/install.js`, `public/sw.js`, `public/icons/` | Home screen app: install help, offline service worker, icons |
+| `public/js/install.js`, `public/sw.js`, `public/icons/` | Home screen app: install help, offline service worker (also shows notifications), icons |
+| `public/js/alerts.js` | Tee time reminders on this phone: sign up, settings screen, the row on This week |
 | `public/js/views/*.js` | One file per section: `home` (This week), `scorecard` (Scores), `standings`, `schedule`, `handicaps`, `playoffs`, `outing`, `stats`, `roster` (Players and teams, also used inside League setup), `league` (League setup: checklist, new-year steps, invites, schedule maker, tools), `logins` (Sign-ins and PINs, used in League setup and in site owner mode), `account` (sign in, My account, site owner sign-in) |
 | `netlify/functions/api.mjs` | The server: sign-in, applying operations with conditional writes, revision history, backup |
+| `netlify/lib/push.mjs`, `netlify/functions/reminders.mjs` | Tee time reminders: Web Push (VAPID and message encryption with `node:crypto`), who is due, change notices; the scheduled function that runs every 10 minutes |
 | `test/` | Node test suite, including the server function against an in-memory blob store |
 | `scripts/dev.mjs`, `scripts/seed.mjs` | Local preview with sample data |
 
@@ -54,6 +56,17 @@ The site is an installable web app (no app store):
 - Icons live in `public/icons/`: 192 and 512 PNGs, a 512 maskable icon, a 180 Apple touch icon, and SVG and 32 PNG favicons. The page sets `apple-mobile-web-app-title` and `theme-color` as it renders.
 - `public/sw.js` is network first for the app's own files and never touches `/api/`. When online, every file comes fresh, so updates reach everyone straight away. The last copy of each file is kept only so the app opens offline and shows "You're offline". Netlify serves it with `Cache-Control: no-cache` (`netlify.toml`).
 - `public/js/install.js` detects iPhone, Android or a computer, uses the browser's `beforeinstallprompt` where there is one, and shows the steps otherwise. It covers the card on This week, the card in My account, and the steps screen (`account` / `install`).
+
+## Tee time reminders
+
+Standard Web Push, with no third-party service or library:
+
+- **Keys:** a P-256 key pair is made the first time anyone asks for it and saved in the `pushkeys` blob. `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (base64url) override it; `VAPID_SUBJECT` (a `mailto:` or `https:` address) overrides the contact, which is otherwise Netlify's `URL`. Changing the keys means everyone turns reminders on again.
+- **Signing up** (`public/js/alerts.js`): the phone asks for permission on a tap, subscribes with the league's public key (`GET /api/pushkey`) and sends the subscription with its choices and time zone to `POST /api/push`. `push/status` and `push/test` need the same person's sign-in; `push/off` takes only the phone's endpoint. The `push` blob holds one record per phone (at most 5 per person, 2000 in all), with `lead` (60, 120 or `'morning'`), `changes` and `tz`. Endpoints must be on a known push service (Google, Apple, Mozilla, Microsoft); `PUSH_ALLOW_LOCAL` lets the tests and `npm run dev` use a local one.
+- **Reminders:** `netlify/functions/reminders.mjs` runs every 10 minutes on the published site and calls `runReminders()`: for each phone, the person's match today (in that phone's time zone), due from the chosen time until 5 minutes before the tee time. What was sent is kept in the `pushsent` blob for 4 days so each goes once; a push service that can't be reached is retried on the next run. `npm run dev` runs it every minute.
+- **Change notices:** after each saved operation, `notifyChanges()` compares the old and new league: an existing matchup in a week from yesterday to 8 days ahead whose tee time or date changed. Both teams' phones get it, except the person who made the change and anyone with `changes: false`.
+- **Clean-up:** a 404 or 410 from the push service removes that phone. Setting or resetting someone's PIN, signing them out everywhere and "Sign out on all my other devices" (`keep`: this phone's endpoint) drop their other phones; signing out drops this one.
+- **On the phone:** `public/sw.js` shows the message (`push`), opens or focuses the app on This week when it's tapped (`notificationclick`, `/#home`), and renews the subscription if the browser asks (`pushsubscriptionchange`); the app then re-registers it the next time it's opened.
 
 ## How saving works
 

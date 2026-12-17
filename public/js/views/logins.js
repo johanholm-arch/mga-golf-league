@@ -97,6 +97,7 @@ function personScreen(person) {
   const facts = [
     ['Account', p.account ? 'Set up' : 'Not set up yet'],
     ['Last signed in', p.lastIn ? when(p.lastIn) : 'Never'],
+    p.account ? ['Tee time reminders', p.alerts ? `On (${p.alerts === 1 ? '1 phone' : p.alerts + ' phones'})` : 'Off'] : null,
     p.lockedUntil ? ['Locked', `Until ${time(p.lockedUntil)} (5 wrong PINs)`] : null,
     p.asked ? ['Asked for a new PIN', when(p.asked)] : null,
     p.setBy ? ['PIN given by', `${p.setBy}, ${when(p.setAt)}. They haven't chosen their own yet.`] : null,

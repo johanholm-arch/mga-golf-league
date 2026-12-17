@@ -7,6 +7,7 @@ import { esc, attr, pts, sg, fmtShort, ordinal, plural, title, toast } from '../
 import { rsvpButtons } from './outing.js';
 import { todoCount } from './league.js';
 import { homeCard } from '../install.js';
+import { matchRow } from '../alerts.js';
 
 export function render() {
   const L = core.L, w = thisWeek(L), me = myPlayer(), W = sortedWeeks(L);
@@ -40,6 +41,7 @@ function myMatch(w, m) {
   h += `<h2 style="font-size:1.4rem">${esc(ta)} vs ${esc(tb)}</h2>`;
   h += `<ul class="list">`;
   if (m.tee) h += `<li class="li"><span class="g">Tee time</span><b>${esc(m.tee)}</b></li>`;
+  if (m.tee && !m.forfeit && w.date >= localToday()) h += matchRow();
   if (m.forfeit) h += `<li class="li"><span class="g">Forfeit${m.forfeit.reason ? ': ' + esc(m.forfeit.reason) : ''}</span><b>${pts(mp.a)} – ${pts(mp.b)}</b></li>`;
   else if (TEAM_FMT[w.type]) {
     const who = ids => (ids || []).filter(Boolean).map(id => pname(L, id)).join(' and ');

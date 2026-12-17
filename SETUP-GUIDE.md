@@ -118,18 +118,47 @@ There's nothing to download from the App Store or Google Play. Anyone can put th
 
 ---
 
+## Tee time reminders
+
+Players can get a message on their phone before they tee off, like a text from the league. There's nothing for you to set up: it works as soon as the site is online.
+
+**What people get**
+
+- **A reminder on league night**, for their own team's tee time. Each person picks when: **1 hour before**, **2 hours before** (the usual choice) or **the morning of league night** (9 AM, or an hour before if they tee off earlier). For example: *"Tee time 4:30 PM. Eagles vs Hackers today. Tap to see your match."* Tapping it opens **This week**.
+- **A message when their tee time or the date changes** for a league night in the coming week, for example *"Tee time changed. Eagles vs Hackers: Mon, Jun 29 at 4:30 PM."* Both teams get it; whoever made the change doesn't. People can turn this part off.
+- No tee time set, a bye or a forfeit: no reminder.
+
+**How people turn them on**
+
+1. On **This week**, under their tee time, tap **🔔 Remind me before my tee time**. Or open **My account → Tee time reminders → Set up reminders**.
+2. The phone asks whether to allow notifications. Tap **Allow**.
+3. That's it. **Send a test message** in **My account → Tee time reminders** checks it works. That's also where to change the time or **Turn off on this phone**.
+
+**Good to know**
+
+- **iPhone and iPad:** reminders only work once the league is on the home screen (see [The app on phones](#the-app-on-phones)), and need iOS 16.4 or later. The app explains this when someone with an iPhone taps the button in Safari.
+- **Each phone is set up separately.** Turning reminders on on a phone doesn't turn them on for that person's computer or tablet.
+- **Times follow each phone's own clock.** Reminders go out every 10 minutes, so one can arrive a few minutes after the time picked. A phone on silent or in a Focus or Do Not Disturb mode may hold it back.
+- **Signing out** on a phone stops its reminders. So do **Sign out everywhere**, a new PIN from the Commissioner, and **Sign out on all my other devices** (except on the phone where it was tapped).
+- **Who has them:** in **League setup → Sign-ins and PINs**, open a person to see **Tee time reminders: On (1 phone)** or **Off**.
+- **Blocked by mistake?** If someone tapped **Don't Allow**, the app shows how to switch notifications back on in the phone's settings.
+- Reminders use the free notification services built into Apple, Google, Microsoft and Mozilla browsers. The messages are encrypted, and contain only the tee time and the two team names.
+
+---
+
 ## Who can do what
 
 | | Player | Captain | Commissioner |
 |---|---|---|---|
 | View everything (no sign-in needed) | ✅ | ✅ | ✅ |
 | Enter and correct scores, set pairs, record forfeits | ✅ | ✅ | ✅ |
+| Tee time reminders on their own phone | ✅ | ✅ | ✅ |
 | Answer for the outing; edit name, phone, email | own | own team | everyone |
 | Edit starting handicaps | ❌ | own team | everyone |
 | Add weeks and matchups, set tee times and formats | ❌ | ✅ | ✅ |
 | Delete weeks, teams or players | ❌ | ❌ | ✅ |
 | Add teams and players, choose captains, change roles | ❌ | ❌ | ✅ |
-| Sign-ins and PINs: set a PIN, unlock, sign someone out, remove a PIN | ❌ | ❌ | ✅ |
+| Sign-ins and PINs: set a PIN, unlock, sign someone out, remove a PIN, see who has reminders | ❌ | ❌ | ✅ |
 | Make the schedule, change the course, League Years, playoffs | ❌ | ❌ | ✅ |
 | League setup: join code, invites, backups, Recently deleted | ❌ | ❌ | ✅ |
 
@@ -218,6 +247,7 @@ The new year is **private until you're ready**: nobody else sees it, and the cur
 - **Forgotten PIN:** the person taps **Forgot your PIN?** on the sign-in screen. The Commissioner gives them a new one in **League setup → Sign-ins and PINs** (see [Managing sign-ins and PINs](#managing-sign-ins-and-pins)).
 - **5 wrong PINs** in a row locks that account for 15 minutes. The Commissioner can unlock it sooner in Sign-ins and PINs.
 - **Backups:** the server keeps the last 200 saves on its own. Download a backup file before the season and after the last night anyway. League setup shows when you last downloaded one on that device.
+- **Tee time reminders:** players turn them on themselves (see [Tee time reminders](#tee-time-reminders)).
 - **Bigger text, light or dark:** each person can choose in **My account** (or under Sign in): Normal, Larger or Largest text, and Light, Dark or Match my phone.
 
 ---
@@ -247,3 +277,5 @@ When you get a new version of the app:
 | "Too many attempts from this connection" | More than 30 sign-in attempts in an hour from one place (for example the clubhouse Wi-Fi). Wait an hour. |
 | Page shows "Page not found" | In GitHub, check that `public`, `netlify`, `netlify.toml` and `package.json` sit at the top level of the repository, not inside another folder. |
 | A red message stays at the top of the page | Read it; it says what was not saved and why. Click Dismiss, then redo that one change. |
+| Someone gets no tee time reminders | In **My account → Tee time reminders**, tap **Send a test message**. Nothing arrives: check the phone isn't on silent or in a Focus mode, and that notifications are allowed for the league in the phone's **Settings**. On iPhone, they must use the league from the home screen icon. "Sign-up has expired": tap **Turn on reminders** to sign up again. |
+| Reminders stopped for everyone | They only run on the published site, not on previews. In Netlify, open **Logs**, then **Functions**, and pick **reminders**: it should show a run every 10 minutes. |
